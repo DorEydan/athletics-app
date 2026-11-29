@@ -1,0 +1,62 @@
+import type { CompEvent, Entry } from './types';
+
+export interface Qualifier {
+  sourceEventId: string;
+  sourceEntryId: string;
+  entry: Entry;
+  time: number;
+}
+
+/**
+ * Top-n times across all heat documents of one category. Ties on the cutoff all advance.
+ * Field `heat` inside entries is informational; heats may also be split across docs.
+ */
+export function selectQualifiers(heatEvents: CompEvent[], n: number): { qualifiers: Qualifier[]; tieAtCutoff: boolean } {
+  const all: Qualifier[] = [];
+  for (const ev of heatEvents) {
+    for (const [id, e] of Object.entries(ev.entries)) {
+      if (e.status === 'ok' && e.result !== null) all.push({ sourceEventId: ev.id, sourceEntryId: id, entry: e, time: e.result });
+    }
+  }
+  all.sort((a, b) => a.time - b.time || a.entry.name.localeCompare(b.entry.name, 'he'));
+  if (all.length <= n) return { qualifiers: all, tieAtCutoff: false };
+  const cutoff = all[n - 1].time;
+  const qualifiers = all.filter((q, i) => i < n || q.time === cutoff);
+  return { qualifiers, tieAtCutoff: qualifiers.length > n };
+}
+
+export const finalEntryId = (sourceEntryId: string) => `f_${sourceEntryId}`;
+
+/**
+ * Plan the final's entries. Generated entries are replaced (never duplicated);
+ * entries added by hand are kept. Results already in the final for a still-qualifying
+ * athlete are kept. `copyHeatTimes` = rank the final by heat times (final not run).
+ */
+export function planFinalEntries(
+  final: CompEvent,
+  qualifiers: Qualifier[],
+  copyHeatTimes: boolean,
+): { set: Record<string, Entry>; remove: string[]; hasExistingResults: boolean } {
+  const set: Record<string, Entry> = {};
+  const keepIds = new Set<string>();
+  for (const q of qualifiers) {
+    const id = finalEntryId(q.sourceEntryId);
+    keepIds.add(id);
+    const existing = final.entries[id];
+    set[id] = {
+      name: q.entry.name,
+      schoolId: q.entry.schoolId,
+      ...(q.entry.teamLabel ? { teamLabel: q.entry.teamLabel } : {}),
+      result: copyHeatTimes ? q.time : (existing?.result ?? null),
+      status: copyHeatTimes ? 'ok' : (existing?.status ?? 'ok'),
+      generated: true,
+      sourceEventId: q.sourceEventId,
+      sourceEntryId: q.sourceEntryId,
+    };
+  }
+  const remove = Object.entries(final.entries)
+    .filter(([id, e]) => e.generated && !keepIds.has(id))
+    .map(([id]) => id);
+  const hasExistingResults = Object.values(final.entries).some((e) => e.result !== null);
+  return { set, remove, hasExistingResults };
+}
