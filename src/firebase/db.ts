@@ -1,0 +1,229 @@
+import {
+  collection, deleteField, doc, onSnapshot, serverTimestamp, writeBatch, type DocumentData, type Firestore,
+  type SnapshotMetadata,
+} from 'firebase/firestore';
+import { useEffect, useState } from 'react';
+import type { CompEvent, Competition, Entry, School } from '../domain/types';
+import { getDb } from './init';
+import { reconcileOutbox, recordEdit } from './outbox';
+
+export const paths = {
+  active: 'meta/active',
+  secrets: 'config/secrets',
+  judge: (uid: string) => `judges/${uid}`,
+  comp: (c: string) => `competitions/${c}`,
+  schools: (c: string) => `competitions/${c}/schools`,
+  events: (c: string) => `competitions/${c}/events`,
+  event: (c: string, e: string) => `competitions/${c}/events/${e}`,
+  audit: (c: string) => `competitions/${c}/audit`,
+  publicStandings: (c: string) => `publicStandings/${c}`,
+};
+
+const ID_CHARS = 'abcdefghijkmnpqrstuvwxyz23456789';
+export function newId(len = 12): string {
+  const arr = new Uint32Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (n) => ID_CHARS[n % ID_CHARS.length]).join('');
+}
+
+/** Join code alphabet without look-alikes (0/O, 1/I/l). */
+export function newJoinCode(): string {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const arr = new Uint32Array(10);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (n) => chars[n % chars.length]).join('');
+}
+
+export interface SnapState<T> {
+  data: T;
+  loading: boolean;
+  fromCache: boolean;
+  pending: boolean;
+  error: string | null;
+}
+
+function useSnap<T>(subscribe: ((set: (s: SnapState<T>) => void) => () => void) | null, initial: T, deps: unknown[]): SnapState<T> {
+  const key = JSON.stringify(deps);
+  const [state, setState] = useState<SnapState<T> & { key: string | null }>({ data: initial, loading: true, fromCache: true, pending: false, error: null, key: null });
+  useEffect(() => {
+    if (!subscribe) {
+      setState({ data: initial, loading: false, fromCache: false, pending: false, error: null, key });
+      return;
+    }
+    setState((s) => ({ ...s, loading: true, key }));
+    return subscribe((s) => setState({ ...s, key }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  // State produced for other inputs (e.g. before the user id arrived) counts as still loading.
+  if (state.key !== key) return { data: initial, loading: true, fromCache: true, pending: false, error: null };
+  return state;
+}
+
+const meta = (m: SnapshotMetadata) => ({ fromCache: m.fromCache, pending: m.hasPendingWrites });
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function useDocData<T>(path: string | null, map: (id: string, d: DocumentData) => T): SnapState<T | null> {
+  return useSnap<T | null>(
+    path
+      ? (set) =>
+          onSnapshot(
+            doc(getDb(), path),
+            { includeMetadataChanges: true },
+            (s) => set({ data: s.exists() ? map(s.id, s.data()) : null, loading: false, ...meta(s.metadata), error: null }),
+            (e) => set({ data: null, loading: false, fromCache: false, pending: false, error: errMsg(e) }),
+          )
+      : null,
+    null,
+    [path],
+  );
+}
+
+export function useActiveCompId(): SnapState<string | null> {
+  return useDocData(paths.active, (_id, d) => (d.compId as string) ?? null);
+}
+
+export function useCompetition(compId: string | null): SnapState<Competition | null> {
+  return useDocData(compId ? paths.comp(compId) : null, (id, d) => ({ id, ...d }) as Competition);
+}
+
+export function useSchools(compId: string | null): SnapState<School[]> {
+  return useSnap<School[]>(
+    compId
+      ? (set) =>
+          onSnapshot(
+            collection(getDb(), paths.schools(compId)),
+            { includeMetadataChanges: true },
+            (s) => set({
+              data: s.docs.map((d) => ({ id: d.id, ...d.data() }) as School).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he')),
+              loading: false, ...meta(s.metadata), error: null,
+            }),
+            (e) => set({ data: [], loading: false, fromCache: false, pending: false, error: errMsg(e) }),
+          )
+      : null,
+    [],
+    [compId],
+  );
+}
+
+export function useEvents(compId: string | null): SnapState<CompEvent[]> {
+  return useSnap<CompEvent[]>(
+    compId
+      ? (set) =>
+          onSnapshot(
+            collection(getDb(), paths.events(compId)),
+            { includeMetadataChanges: true },
+            (s) => {
+              const data = s.docs.map((d) => ({ entries: {}, ...d.data(), id: d.id }) as CompEvent).sort((a, b) => a.order - b.order);
+              if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) reconcileOutbox(data);
+              set({ data, loading: false, ...meta(s.metadata), error: null });
+            },
+            (e) => set({ data: [], loading: false, fromCache: false, pending: false, error: errMsg(e) }),
+          )
+      : null,
+    [],
+    [compId],
+  );
+}
+
+// ---------------- writes ----------------
+
+export interface Actor {
+  uid: string;
+  name: string;
+}
+
+type EntryPatch = Partial<Omit<Entry, 'createdAt' | 'updatedAt' | 'updatedBy'>>;
+
+/**
+ * Field-level entry update + audit record in one batch (works offline).
+ * `isNew` also sets createdAt.
+ */
+export function writeEntry(
+  compId: string, eventId: string, entryId: string, patch: EntryPatch, actor: Actor,
+  opts: { before?: Partial<Entry> | null; isNew?: boolean; label?: string; clearTiebreak?: boolean; db?: Firestore } = {},
+): Promise<void> {
+  const db = opts.db ?? getDb();
+  const ref = doc(db, paths.event(compId, eventId));
+  const upd: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    upd[`entries.${entryId}.${k}`] = v === undefined ? deleteField() : v;
+  }
+  if (opts.clearTiebreak) upd[`entries.${entryId}.tiebreak`] = deleteField();
+  upd[`entries.${entryId}.updatedAt`] = serverTimestamp();
+  upd[`entries.${entryId}.updatedBy`] = actor.uid;
+  if (opts.isNew) upd[`entries.${entryId}.createdAt`] = serverTimestamp();
+  upd.updatedAt = serverTimestamp();
+  upd.updatedBy = actor.uid;
+
+  const batch = writeBatch(db);
+  batch.update(ref, upd);
+  batch.set(doc(collection(db, paths.audit(compId))), {
+    eventId, entryId, action: opts.isNew ? 'create' : 'update',
+    before: opts.before ? pick(opts.before, Object.keys(patch)) : null,
+    after: patch, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+  });
+  for (const [k, v] of Object.entries(patch)) {
+    recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' });
+  }
+  return batch.commit();
+}
+
+export function deleteEntry(compId: string, eventId: string, entryId: string, before: Entry, actor: Actor): Promise<void> {
+  const db = getDb();
+  const batch = writeBatch(db);
+  batch.update(doc(db, paths.event(compId, eventId)), {
+    [`entries.${entryId}`]: deleteField(), updatedAt: serverTimestamp(), updatedBy: actor.uid,
+  });
+  batch.set(doc(collection(db, paths.audit(compId))), {
+    eventId, entryId, action: 'delete', before: stripTimes(before), after: null, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+  });
+  recordEdit({ compId, eventId, entryId, field: '__deleted', value: null, label: before.name });
+  return batch.commit();
+}
+
+export function setEventStatus(compId: string, eventId: string, status: CompEvent['status'], actor: Actor): Promise<void> {
+  const db = getDb();
+  const batch = writeBatch(db);
+  const upd: Record<string, unknown> = { status, updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  if (status === 'submitted') {
+    upd.submittedBy = actor.uid;
+    upd.submittedAt = serverTimestamp();
+  }
+  batch.update(doc(db, paths.event(compId, eventId)), upd);
+  batch.set(doc(collection(db, paths.audit(compId))), {
+    eventId, action: `status:${status}`, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
+/** Replace generated final entries (see domain/qualify.ts planFinalEntries). */
+export function applyFinalPlan(
+  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[] }, actor: Actor, submit: boolean,
+): Promise<void> {
+  const db = getDb();
+  const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  for (const [id, e] of Object.entries(plan.set)) upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  for (const id of plan.remove) upd[`entries.${id}`] = deleteField();
+  if (submit) {
+    upd.status = 'submitted';
+    upd.submittedBy = actor.uid;
+    upd.submittedAt = serverTimestamp();
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, paths.event(compId, finalId)), upd);
+  batch.set(doc(collection(db, paths.audit(compId))), {
+    eventId: finalId, action: 'generateFinal', after: { count: Object.keys(plan.set).length, removed: plan.remove.length, submit },
+    by: actor.uid, byName: actor.name, at: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
+function pick(o: Partial<Entry>, keys: string[]) {
+  const r: Record<string, unknown> = {};
+  for (const k of keys) r[k] = (o as Record<string, unknown>)[k] ?? null;
+  return r;
+}
+function stripTimes(e: Entry) {
+  const { createdAt: _c, updatedAt: _u, ...rest } = e;
+  return rest;
+}

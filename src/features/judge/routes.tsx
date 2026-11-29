@@ -1,0 +1,13 @@
+import { Route, Routes } from 'react-router';
+import { JudgeEventPage, JudgeLayout, StationPicker } from './JudgePages';
+
+export default function JudgeRoutes() {
+  return (
+    <Routes>
+      <Route element={<JudgeLayout />}>
+        <Route index element={<StationPicker />} />
+        <Route path="event/:id" element={<JudgeEventPage />} />
+      </Route>
+    </Routes>
+  );
+}

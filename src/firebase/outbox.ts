@@ -1,0 +1,97 @@
+/**
+ * Local outbox (PLAN.md §8). Firestore silently drops queued writes that the server rejects
+ * after the page was reloaded, so every edit is also recorded here until a server snapshot
+ * confirms it. Unconfirmed items older than 30s after a server sync are reported as failed.
+ */
+import type { CompEvent } from '../domain/types';
+
+export interface OutboxItem {
+  key: string; // eventId|entryId|field
+  compId: string;
+  eventId: string;
+  entryId: string;
+  field: string;
+  value: unknown;
+  label: string; // human description for the red banner
+  ts: number;
+  failed?: boolean;
+}
+
+const KEY = 'athletics.outbox.v1';
+const FAIL_AFTER_MS = 30_000;
+type Listener = (items: OutboxItem[]) => void;
+const listeners = new Set<Listener>();
+
+function load(): OutboxItem[] {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+function save(items: OutboxItem[]) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(items));
+  } catch {
+    /* storage full / disabled: outbox is best-effort */
+  }
+  listeners.forEach((l) => l(items));
+}
+
+export function outboxItems(): OutboxItem[] {
+  return load();
+}
+
+export function subscribeOutbox(l: Listener): () => void {
+  listeners.add(l);
+  l(load());
+  return () => listeners.delete(l);
+}
+
+export function recordEdit(item: Omit<OutboxItem, 'key' | 'ts'>) {
+  const key = `${item.eventId}|${item.entryId}|${item.field}`;
+  const items = load().filter((i) => i.key !== key);
+  items.push({ ...item, key, ts: Date.now() });
+  save(items);
+}
+
+function getField(ev: CompEvent, entryId: string, field: string): unknown {
+  if (field === '__deleted') return ev.entries[entryId] ? 'present' : undefined;
+  const e = ev.entries[entryId] as unknown as Record<string, unknown> | undefined;
+  return e?.[field];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Call with events from a server-confirmed snapshot (fromCache=false, hasPendingWrites=false). */
+export function reconcileOutbox(events: CompEvent[]) {
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const now = Date.now();
+  let changed = false;
+  const next: OutboxItem[] = [];
+  for (const it of load()) {
+    const ev = byId.get(it.eventId);
+    if (!ev) {
+      next.push(it);
+      continue;
+    }
+    const expected = it.field === '__deleted' ? undefined : it.value;
+    if (same(getField(ev, it.entryId, it.field), expected)) {
+      changed = true;
+      continue; // confirmed
+    }
+    if (!it.failed && now - it.ts > FAIL_AFTER_MS) {
+      next.push({ ...it, failed: true });
+      changed = true;
+    } else next.push(it);
+  }
+  if (changed) save(next);
+}
+
+export function dismissOutbox(key: string) {
+  save(load().filter((i) => i.key !== key));
+}
+
+export function retryLater(key: string) {
+  save(load().map((i) => (i.key === key ? { ...i, failed: false, ts: Date.now() } : i)));
+}

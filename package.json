@@ -10,7 +10,7 @@
     "test": "vitest run tests/domain",
     "test:watch": "vitest tests/domain",
     "test:rules": "firebase emulators:exec --only firestore --project demo-athletics \"vitest run tests/rules\"",
-    "emulators": "firebase emulators:start --project demo-athletics",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-athletics",
     "deploy": "npm run build && firebase deploy --only hosting,firestore:rules"
   },
   "dependencies": {

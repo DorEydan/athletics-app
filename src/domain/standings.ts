@@ -77,6 +77,7 @@ export interface PublicEvent {
   grade: CompEvent['grade'];
   gender: CompEvent['gender'];
   round: CompEvent['round'];
+  scored: boolean;
   scheduledAt: string;
   rows: PublicRow[];
 }
@@ -121,6 +122,7 @@ function publicEvent(ev: CompEvent, ranking: EventRanking, schoolName: Map<strin
     grade: ev.grade,
     gender: ev.gender,
     round: ev.round,
+    scored: ev.scored,
     scheduledAt: ev.scheduledAt,
     rows: ranking.rows.map((r) => {
       const school = schoolName.get(r.entry.schoolId) ?? 'בית ספר לא ידוע';

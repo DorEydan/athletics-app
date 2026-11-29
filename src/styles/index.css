@@ -1,0 +1,66 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Heebo Variable', system-ui, sans-serif;
+  --color-brand: #1e3a8a;
+  --color-brand-soft: #dbeafe;
+  --color-gold: #f59e0b;
+  --color-silver: #94a3b8;
+  --color-bronze: #b45309;
+}
+
+html {
+  font-size: 18px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-white text-slate-900 antialiased;
+  min-height: 100dvh;
+}
+
+input,
+select,
+button,
+textarea {
+  font: inherit;
+}
+
+@utility field {
+  @apply min-h-12 w-full rounded-lg border-2 border-slate-400 bg-white px-3 py-2 text-lg focus:border-brand focus:outline-none;
+}
+@utility field-error {
+  @apply border-red-600 bg-red-50;
+}
+
+@utility btn {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-lg px-4 py-2 text-lg font-semibold transition-colors disabled:opacity-40;
+}
+@utility btn-primary {
+  @apply btn bg-brand text-white active:bg-blue-950;
+}
+@utility btn-secondary {
+  @apply btn border-2 border-brand bg-white text-brand active:bg-brand-soft;
+}
+@utility btn-danger {
+  @apply btn bg-red-700 text-white active:bg-red-800;
+}
+@utility btn-ghost {
+  @apply btn text-slate-700 active:bg-slate-100;
+}
+
+@utility card {
+  @apply rounded-xl border-2 border-slate-200 bg-white p-4;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    font-size: 12pt;
+  }
+  .print-break {
+    break-before: page;
+  }
+}
