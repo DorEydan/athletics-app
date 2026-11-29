@@ -6,12 +6,13 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { addDoc, collection, deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
 let env: RulesTestEnvironment;
 const C = 'comp1';
 const CODE = 'ABCDEFGHJK';
-const ADMIN = { email: 'admin@example.com', email_verified: true };
+const G = { firebase: { sign_in_provider: 'google.com' as const } };
+const ADMIN = { email: 'admin@example.com', email_verified: true, ...G };
 
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':');
@@ -64,12 +65,16 @@ describe('admin', () => {
     await assertSucceeds(setDoc(doc(admin(), `publicStandings/${C}`), { hidden: true }));
   });
   it('admin email match is case-insensitive', async () => {
-    const db = env.authenticatedContext('a2', { email: 'Admin@Example.com', email_verified: true }).firestore();
+    const db = env.authenticatedContext('a2', { email: 'Admin@Example.com', email_verified: true, ...G } as never).firestore();
     await assertSucceeds(getDoc(doc(db, 'config/secrets')));
   });
+  it('admin email via a non-Google provider is not admin', async () => {
+    const db = env.authenticatedContext('p', { email: 'admin@example.com', email_verified: true, firebase: { sign_in_provider: 'password' } } as never).firestore();
+    await assertFails(getDoc(doc(db, 'config/secrets')));
+  });
   it('unverified or other email is not admin', async () => {
-    await assertFails(getDoc(doc(env.authenticatedContext('x', { email: 'admin@example.com', email_verified: false }).firestore(), 'config/secrets')));
-    await assertFails(getDoc(doc(env.authenticatedContext('y', { email: 'other@example.com', email_verified: true }).firestore(), 'config/secrets')));
+    await assertFails(getDoc(doc(env.authenticatedContext('x', { email: 'admin@example.com', email_verified: false, ...G } as never).firestore(), 'config/secrets')));
+    await assertFails(getDoc(doc(env.authenticatedContext('y', { email: 'other@example.com', email_verified: true, ...G } as never).firestore(), 'config/secrets')));
   });
 });
 
@@ -86,6 +91,8 @@ describe('joining', () => {
   it('cannot create a judge doc for someone else, or with extra fields, or blocked=true', async () => {
     await assertFails(setDoc(doc(judge('new'), 'judges/someoneelse'), join(CODE)));
     await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { admin: true })));
+    await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { name: '   ' })));
+    await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { joinedAt: 'yesterday' })));
   });
   it('judge cannot read the secret', async () => {
     await assertFails(getDoc(doc(judge(), 'config/secrets')));
@@ -111,6 +118,17 @@ describe('judge writes', () => {
   it('judge can submit but not lock', async () => {
     await assertSucceeds(updateDoc(doc(judge(), `competitions/${C}/events/e1`), { status: 'submitted', updatedBy: 'j1' }));
     await assertFails(updateDoc(doc(judge(), `competitions/${C}/events/e1`), { status: 'locked', updatedBy: 'j1' }));
+  });
+  it('judge cannot wipe entries, set non-map entries, or spoof submittedBy', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), `competitions/${C}/events/e1`), {
+      status: 'open', entries: { a: { name: 'a' }, b: { name: 'b' }, c: { name: 'c' } },
+    }));
+    const ref = doc(judge(), `competitions/${C}/events/e1`);
+    await assertFails(updateDoc(ref, { entries: {}, updatedBy: 'j1' }));
+    await assertFails(updateDoc(ref, { entries: 'x', updatedBy: 'j1' }));
+    await assertSucceeds(updateDoc(ref, { 'entries.a': deleteField(), updatedBy: 'j1' }));
+    await assertFails(updateDoc(ref, { status: 'submitted', submittedBy: 'someone', updatedBy: 'j1' }));
+    await assertSucceeds(updateDoc(ref, { status: 'submitted', submittedBy: 'j1', updatedBy: 'j1' }));
   });
   it('judge cannot write a locked event', async () => {
     await assertFails(updateDoc(doc(judge(), `competitions/${C}/events/locked`), entryUpdate('j1')));

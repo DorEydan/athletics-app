@@ -15,6 +15,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
         && request.auth.token.get('email_verified', false) == true
         && request.auth.token.get('email', '').lower() in ADMIN_EMAILS();
     }
@@ -40,6 +41,8 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 40
+        && request.resource.data.name.matches('.*[^ ].*')
+        && (!('joinedAt' in request.resource.data) || request.resource.data.joinedAt == request.time)
         && request.resource.data.blocked == false
         && request.resource.data.code == get(secretsPath()).data.judgeCode
         && request.resource.data.compId == get(secretsPath()).data.compId;
@@ -105,8 +108,13 @@ service cloud.firestore {
              .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt'])
         && (request.resource.data.status == resource.data.status
             || request.resource.data.status in ['open', 'submitted'])
+        && request.resource.data.entries is map
         && request.resource.data.entries.size() <= 200
-        && request.resource.data.get('updatedBy', '') == request.auth.uid;
+        // a judge removes at most one entry per write (no mass wipe)
+        && request.resource.data.entries.size() >= resource.data.entries.size() - 1
+        && request.resource.data.get('updatedBy', '') == request.auth.uid
+        && (!('submittedBy' in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.submittedBy == request.auth.uid);
     }
 
     // everything else: denied

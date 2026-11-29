@@ -1,5 +1,5 @@
 import {
-  collection, deleteField, doc, onSnapshot, serverTimestamp, writeBatch, type DocumentData, type Firestore,
+  collection, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch, type DocumentData, type Firestore,
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
@@ -203,19 +203,23 @@ export function applyFinalPlan(
   const db = getDb();
   const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
   for (const [id, e] of Object.entries(plan.set)) upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  for (const id of plan.remove) upd[`entries.${id}`] = deleteField();
+  // Rules let a judge remove at most one entry per write: first removal here, the rest one by one.
+  const [firstRemove, ...moreRemoves] = plan.remove;
+  if (firstRemove) upd[`entries.${firstRemove}`] = deleteField();
+  const ref = doc(db, paths.event(compId, finalId));
+  const extra = moreRemoves.map((id) => updateDoc(ref, { [`entries.${id}`]: deleteField(), updatedAt: serverTimestamp(), updatedBy: actor.uid }));
   if (submit) {
     upd.status = 'submitted';
     upd.submittedBy = actor.uid;
     upd.submittedAt = serverTimestamp();
   }
   const batch = writeBatch(db);
-  batch.update(doc(db, paths.event(compId, finalId)), upd);
+  batch.update(ref, upd);
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId: finalId, action: 'generateFinal', after: { count: Object.keys(plan.set).length, removed: plan.remove.length, submit },
     by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
-  return batch.commit();
+  return Promise.all([batch.commit(), ...extra]).then(() => undefined);
 }
 
 function pick(o: Partial<Entry>, keys: string[]) {
