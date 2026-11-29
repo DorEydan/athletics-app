@@ -1,0 +1,117 @@
+rules_version = '2';
+
+// Roles (see PLAN.md §4, §9):
+//   admin  = Google sign-in with an email in ADMIN_EMAILS (lowercase)
+//   judge  = anonymous sign-in + judges/{uid} holding the current join code for the active competition
+//   public = no auth; reads meta/active and publicStandings only
+// Keep ADMIN_EMAILS in sync with VITE_ADMIN_EMAILS (.env.local). scripts/set-admins.mjs rewrites this line.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function ADMIN_EMAILS() { return ['admin@example.com']; }
+
+    function signedIn() { return request.auth != null; }
+
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '').lower() in ADMIN_EMAILS();
+    }
+
+    function secretsPath() { return /databases/$(database)/documents/config/secrets; }
+    function judgePath() { return /databases/$(database)/documents/judges/$(request.auth.uid); }
+
+    function isJudge(c) {
+      return signedIn()
+        && exists(secretsPath())
+        && exists(judgePath())
+        && get(judgePath()).data.blocked == false
+        && get(judgePath()).data.code == get(secretsPath()).data.judgeCode
+        && get(judgePath()).data.compId == c
+        && get(secretsPath()).data.compId == c;
+    }
+
+    function validJoin(uid) {
+      return signedIn() && request.auth.uid == uid
+        && exists(secretsPath())
+        && request.resource.data.keys().hasOnly(['name', 'code', 'compId', 'blocked', 'joinedAt'])
+        && request.resource.data.keys().hasAll(['name', 'code', 'compId', 'blocked'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.blocked == false
+        && request.resource.data.code == get(secretsPath()).data.judgeCode
+        && request.resource.data.compId == get(secretsPath()).data.compId;
+    }
+
+    // ---------- public ----------
+    match /meta/active {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /publicStandings/{c} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- secrets ----------
+    match /config/secrets {
+      allow read, write: if isAdmin();
+    }
+
+    // ---------- judges ----------
+    match /judges/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if validJoin(uid);
+      // A blocked judge cannot unblock themselves.
+      allow update: if isAdmin() || (resource.data.blocked == false && validJoin(uid));
+      allow delete: if isAdmin();
+    }
+
+    // ---------- competition data ----------
+    match /competitions/{c} {
+      allow read: if isAdmin() || isJudge(c);
+      allow write: if isAdmin();
+
+      match /schools/{s} {
+        allow read: if isAdmin() || isJudge(c);
+        allow write: if isAdmin();
+      }
+
+      match /roster/{r} {
+        allow read: if isAdmin() || isJudge(c);
+        allow write: if isAdmin();
+      }
+
+      match /events/{e} {
+        allow read: if isAdmin() || isJudge(c);
+        allow create, delete: if isAdmin();
+        allow update: if isAdmin() || (isJudge(c) && judgeEventUpdate());
+      }
+
+      match /audit/{a} {
+        allow read, delete: if isAdmin();
+        allow create: if (isAdmin() || isJudge(c))
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.at == request.time;
+      }
+    }
+
+    function judgeEventUpdate() {
+      return resource.data.status != 'locked'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt'])
+        && (request.resource.data.status == resource.data.status
+            || request.resource.data.status in ['open', 'submitted'])
+        && request.resource.data.entries.size() <= 200
+        && request.resource.data.get('updatedBy', '') == request.auth.uid;
+    }
+
+    // everything else: denied
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
