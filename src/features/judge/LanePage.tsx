@@ -86,6 +86,7 @@ export function LanePage() {
           {saved && !saveError && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
           <TimeCard
             key={run.key}
+            focus={!!saved}
             run={run}
             school={schools.find((s) => s.id === run.entry.schoolId)?.name ?? '?'}
             onFocus={() => picked !== run.key && setPicked(run.key)}
@@ -111,8 +112,8 @@ export function LanePage() {
   );
 }
 
-function TimeCard({ run, school, onSave, onFocus }: {
-  run: Run; school: string; onSave: (result: number | null, status?: 'DNS' | 'DNF' | 'DQ') => void; onFocus: () => void;
+function TimeCard({ run, school, onSave, onFocus, focus }: {
+  run: Run; school: string; focus: boolean; onSave: (result: number | null, status?: 'DNS' | 'DNF' | 'DQ') => void; onFocus: () => void;
 }) {
   const minutes = usesMinutes(run.event);
   const [min, setMin] = useState('');
@@ -142,11 +143,11 @@ function TimeCard({ run, school, onSave, onFocus }: {
       <div className="flex items-center justify-center gap-1" dir="ltr">
         {minutes && (
           <>
-            <input className="field w-20 text-center text-3xl" inputMode="numeric" placeholder="1" aria-label="דקות" value={min} onChange={(e) => setMin(e.target.value)} disabled={locked} />
+            <input className="field w-20 text-center text-3xl" inputMode="numeric" placeholder="1" aria-label="דקות" autoFocus={focus} value={min} onChange={(e) => setMin(e.target.value)} disabled={locked} />
             <span className="text-3xl font-bold">:</span>
           </>
         )}
-        <input className="field w-40 text-center text-3xl" inputMode="decimal" placeholder={minutes ? '05.32' : '9.85'} aria-label="שניות" value={sec} onChange={(e) => setSec(e.target.value)} disabled={locked} />
+        <input className="field w-40 text-center text-3xl" inputMode="decimal" placeholder={minutes ? '05.32' : '9.85'} aria-label="שניות" autoFocus={focus && !minutes} enterKeyHint="done" value={sec} onChange={(e) => setSec(e.target.value)} disabled={locked} />
       </div>
       {error && <ErrorBox>{error}</ErrorBox>}
       {locked && <ErrorBox>המקצה נעול. לתיקון יש לפנות למנהל.</ErrorBox>}

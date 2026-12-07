@@ -3,10 +3,18 @@ import { formatMeters, formatTime } from '../../domain/format';
 import { parseDistance, parseSprintTime, parseTimeParts, splitTime } from '../../domain/parse';
 import type { Attempt, ParseResult } from '../../domain/types';
 
-/** Enter saves and jumps to the next result box on the page (next runner / next attempt). */
+/**
+ * Enter saves and jumps to the next result box. Boxes sharing a round (data-result="1", "2")
+ * go down the list first: in long jump and shot everyone takes attempt 1, then attempt 2.
+ */
 export function focusNextResult(el: HTMLInputElement) {
   const all = [...document.querySelectorAll<HTMLInputElement>('input[data-result]:not(:disabled)')];
-  const next = el.hasAttribute('data-result') ? all[all.indexOf(el) + 1] : undefined;
+  const col = el.getAttribute('data-result');
+  let next: HTMLInputElement | undefined;
+  if (col) {
+    const same = all.filter((x) => x.getAttribute('data-result') === col);
+    next = same[same.indexOf(el) + 1] ?? all.find((x) => x.getAttribute('data-result') === String(Number(col) + 1));
+  } else if (col === '') next = all[all.indexOf(el) + 1];
   el.blur();
   if (next) {
     next.focus();
@@ -52,8 +60,9 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => flush(v), delay);
     },
-    onFocus: () => {
+    onFocus: (e?: React.FocusEvent<HTMLInputElement>) => {
       focused.current = true;
+      e?.target.select();
     },
     onBlur: () => {
       focused.current = false;
@@ -82,7 +91,7 @@ export function TextField({ value, onCommit, placeholder, label, className = '',
         enterKeyHint={result ? 'next' : undefined}
         data-result={result ? '' : undefined}
         onChange={(e) => d.onChange(e.target.value)}
-        onFocus={d.onFocus}
+        onFocus={(e) => d.onFocus(e)}
         onBlur={d.onBlur}
         onKeyDown={d.onKeyDown}
       />
@@ -155,7 +164,10 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
     } else setError(r.error);
   };
   const handlers = {
-    onFocus: () => (focused.current += 1),
+    onFocus: (e: React.FocusEvent<HTMLInputElement>) => {
+      focused.current += 1;
+      e.target.select();
+    },
     onBlur: () => {
       focused.current -= 1;
       // commit after focus moved between the two inputs settles
@@ -205,6 +217,7 @@ export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt
               </button>
             ) : (
               <AttemptInput
+                round={i + 1}
                 value={a}
                 error={errors[i] ?? null}
                 onCommit={(s) => {
@@ -231,7 +244,7 @@ export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt
   );
 }
 
-function AttemptInput({ value, onCommit, error }: { value: number | null; onCommit: (s: string) => void; error: string | null }) {
+function AttemptInput({ value, onCommit, error, round }: { value: number | null; onCommit: (s: string) => void; error: string | null; round: number }) {
   const d = useDraft(value === null ? '' : formatMeters(value), onCommit, RESULT_IDLE_MS);
   return (
     <>
@@ -239,11 +252,11 @@ function AttemptInput({ value, onCommit, error }: { value: number | null; onComm
         className={`field text-center ${error ? 'field-error' : ''}`}
         inputMode="decimal"
         enterKeyHint="next"
-        data-result=""
+        data-result={String(round)}
         placeholder="3.45"
         value={d.value}
         onChange={(e) => d.onChange(e.target.value)}
-        onFocus={d.onFocus}
+        onFocus={(e) => d.onFocus(e)}
         onBlur={d.onBlur}
         onKeyDown={d.onKeyDown}
       />

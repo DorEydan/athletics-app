@@ -51,7 +51,9 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
       const ka = event.entries[a] ? sortKey(a, event.entries[a], localOrder) : [Infinity, 0, localOrder.get(a) ?? 0, 0];
       const kb = event.entries[b] ? sortKey(b, event.entries[b], localOrder) : [Infinity, 0, localOrder.get(b) ?? 0, 0];
       for (let i = 0; i < 4; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
-      return 0;
+      // rows from one start list share a creation time: keep them in a fixed order (bib, then id)
+      const ba = event.entries[a]?.bib ?? '', bb = event.entries[b]?.bib ?? '';
+      return ba.localeCompare(bb, undefined, { numeric: true }) || a.localeCompare(b);
     });
   }, [event.entries, drafts, localOrder]);
 
@@ -209,6 +211,12 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         </button>
       )}
 
+      {ranking.blockingTie && canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
+        <p className="mt-4 font-semibold text-amber-800">
+          ⚖️ יש שוויון במקומות 1–3.{' '}
+          <button type="button" className="underline" onClick={() => setShowTiebreak(true)}>הכרע שוויון</button>
+        </p>
+      )}
       {missing.length > 0 && canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
         <p className="mt-4 font-semibold text-slate-700">⏳ {missing[0]}</p>
       )}
@@ -377,6 +385,8 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
       </>
       )}
 
+      {/* jump marks first: the status menu is rarely needed */}
+      {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה או שם כדי לסמן קפיצות</div>)}
       {relay && <RunnersField runners={e.runners ?? []} onCommit={(runners) => onSave({ runners, name: runners.filter(Boolean).join(', ') }, false)} />}
 
       <div className="flex flex-wrap items-end gap-3">
@@ -403,7 +413,6 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
         </label>
       </div>
 
-      {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה או שם כדי לסמן קפיצות</div>)}
 
       {(isFieldWithAttempts(event) || highJump) && ranked?.result != null && (
         <div className="text-slate-700">

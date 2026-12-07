@@ -78,3 +78,11 @@ describe('parseSprintTime', () => {
     expect(parseSprintTime('10')).toEqual({ ok: true, value: 1000 });
   });
 });
+
+describe('parseTimeParts stopwatch digits', () => {
+  it('reads 3–4 digits in the seconds box as seconds and hundredths', () => {
+    expect(parseTimeParts('', '5840')).toEqual({ ok: true, value: 5840 });
+    expect(parseTimeParts('1', '0250')).toEqual({ ok: true, value: 6250 });
+    expect(parseTimeParts('', '58.4')).toEqual({ ok: true, value: 5840 });
+  });
+});

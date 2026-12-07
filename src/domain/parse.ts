@@ -67,7 +67,8 @@ export function parseTimeParts(minInput: string, secInput: string): ParseResult 
     if (!/^\d{1,2}$/.test(minS)) return err('דקות: מספר שלם');
     min = parseInt(minS, 10);
   }
-  const sec = secS ? decimalToHundredths(secS) : 0;
+  // stopwatch digits without a dot: "5840" -> 58.40, "615" -> 6.15
+  const sec = secS ? (/^\d{3,4}$/.test(secS) ? parseInt(secS, 10) : decimalToHundredths(secS)) : 0;
   if (sec === null) return err('שניות: לדוגמה 05.32');
   if (min > 0 && sec >= 6000) return err('שניות חייבות להיות פחות מ-60');
   const total = min * 6000 + sec;
