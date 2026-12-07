@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { eventTitle, usesMinutes } from '../../data/disciplines';
 import { formatResult, STATUS_LABEL } from '../../domain/format';
-import { parseTimeParts, parseTimeText } from '../../domain/parse';
+import { parseSprintTime, parseTimeParts } from '../../domain/parse';
 import type { CompEvent, Entry } from '../../domain/types';
 import { setEventStatus, useEvents, writeEntry } from '../../firebase/db';
 import { ErrorBox, Loading, Page } from '../../components/ui';
@@ -39,6 +39,7 @@ export function LanePage() {
   const [lane, setLane] = useState(() => Number(localStorage.getItem(KEY)) || 0);
   const [picked, setPicked] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const runs = useMemo(() => runsOfLane(events.data, lane), [events.data, lane]);
 
   const chooseLane = (n: number) => {
@@ -81,7 +82,8 @@ export function LanePage() {
               </option>
             ))}
           </select>
-          {saved && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
+          {saveError && <ErrorBox>{saveError}</ErrorBox>}
+          {saved && !saveError && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
           <TimeCard
             key={run.key}
             run={run}
@@ -92,7 +94,8 @@ export function LanePage() {
               if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(() => {});
               writeEntry(comp.id, event.id, entryId, status ? { status, result: null } : { result, status: 'ok' }, actor, {
                 before: entry, label: `${entry.name || 'ללא שם'} – ${eventTitle(event)}`, clearTiebreak: !!entry.tiebreak,
-              }).catch(() => setSaved('לא נשמר – בדקו את החיבור'));
+              }).catch(() => setSaveError(`לא נשמר: ${entry.bib ? `#${entry.bib} ` : ''}${entry.name}. בדקו את החיבור או פנו למטה.`));
+              setSaveError(null);
               const who = entry.bib ? `#${entry.bib} ${entry.name}` : entry.name;
               setSaved(`${who} – ${status ? STATUS_LABEL[status] : formatResult('time', result)}`);
               setPicked(runs.slice(index + 1).find(isOpen)?.key ?? run.key);
@@ -119,7 +122,7 @@ function TimeCard({ run, school, onSave, onFocus }: {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const r = minutes ? parseTimeParts(min, sec) : parseTimeText(sec);
+    const r = minutes ? parseTimeParts(min, sec) : parseSprintTime(sec);
     if (!r.ok) return setError(r.error);
     if (run.entry.result !== null && !window.confirm(`כבר רשום ${formatResult('time', run.entry.result)}. להחליף ל-${formatResult('time', r.value)}?`)) return;
     setError(null);

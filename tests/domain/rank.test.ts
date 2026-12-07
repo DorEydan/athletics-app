@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveFieldResult, rankEvent } from '../../src/domain/rank';
 import { computeStandings, buildPublicPayload } from '../../src/domain/standings';
 import { selectQualifiers, planFinalEntries, finalEntryId } from '../../src/domain/qualify';
-import { eventWarnings, blockingProblems } from '../../src/domain/validate';
+import { eventWarnings, blockingProblems, missingResults } from '../../src/domain/validate';
 import { buildSeedEvents } from '../../src/data/schedule.seed';
 import type { CompEvent, Entry, School, Scoring } from '../../src/domain/types';
 
@@ -207,5 +207,18 @@ describe('warnings', () => {
     const two = { a: three.a, b: three.b };
     expect(blockingProblems(ev({ discipline: 'run350', maxPerSchool: 2, entries: two }), names)).toHaveLength(0);
     expect(blockingProblems(ev({ discipline: 'relay6x60', maxPerSchool: 1, entries: two }), names)).toHaveLength(1);
+  });
+});
+
+describe('missing results and lanes', () => {
+  const names = new Map([['s1', 'אילנות']]);
+  it('blocks finishing while a runner has no time or status', () => {
+    const entries = { a: e('A', 's1', 950, { bib: '1' }), b: e('B', 's1', null, { bib: '2' }) };
+    expect(missingResults(ev({ entries }), names)[0]).toContain('#2 B');
+    expect(missingResults(ev({ entries: { ...entries, b: e('B', 's1', null, { bib: '2', status: 'DNS' }) } }), names)).toHaveLength(0);
+  });
+  it('warns about two runners in the same heat and lane', () => {
+    const entries = { a: e('A', 's1', 950, { bib: '1', heat: 1, lane: 2 }), b: e('B', 's1', 960, { bib: '2', heat: 1, lane: 2 }) };
+    expect(eventWarnings(ev({ entries })).some((w) => w.message.includes('מסלול 2'))).toBe(true);
   });
 });

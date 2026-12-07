@@ -171,7 +171,8 @@ export function EventAdminPage() {
   const { id } = useParams();
   const { comp, events, schools, actor } = useAdminCtx();
   const event = events.find((e) => e.id === id);
-  const [audit, setAudit] = useState<Awaited<ReturnType<typeof listAudit>> | null>(null);
+  const [auditState, setAudit] = useState<{ eventId: string; lines: Awaited<ReturnType<typeof listAudit>> } | null>(null);
+  const audit = auditState && auditState.eventId === id ? auditState.lines : null;
   if (!comp) return <NoComp />;
   if (!event) return <Loading />;
   return (
@@ -181,7 +182,7 @@ export function EventAdminPage() {
       <div className="card mt-6">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-lg font-bold">היסטוריית שינויים</h3>
-          <button className="btn-ghost" onClick={() => listAudit(comp.id, event.id).then(setAudit)}>
+          <button className="btn-ghost" onClick={() => listAudit(comp.id, event.id).then((lines) => setAudit({ eventId: event.id, lines }))}>
             {audit ? 'רענן' : 'הצג'}
           </button>
         </div>
@@ -200,9 +201,12 @@ function StartList({ compId, event, schools, actor }: { compId: string; event: C
 
   const add = () => {
     addEntries(compId, event.id, parsed.rows, actor)
-      .then(() => setMessage(`נוספו ${parsed.rows.length} שורות`))
+      .then(() => {
+        setMessage(`נוספו ${parsed.rows.length} שורות`);
+        // keep rows with errors in the box, so they can be fixed and added again
+        setText(parsed.errors.length ? text.split(/\r?\n/).filter((_, i) => parsed.errors.some((er) => er.startsWith(`שורה ${i + 1}:`))).join('\n') : '');
+      })
       .catch((e) => setMessage(errText(e)));
-    setText('');
   };
 
   return (
@@ -270,7 +274,7 @@ export function SetupPage() {
         </label>
         <label>
           עולים לגמר 60 מ'
-          <input type="number" min={1} className="field" defaultValue={comp.run60Qualifiers} onBlur={(e) => changed(e.target.value, comp.run60Qualifiers) && run(updateCompetition(comp.id, { run60Qualifiers: Number(e.target.value) || 4 }))} />
+          <input type="number" min={1} className="field" defaultValue={comp.run60Qualifiers} onBlur={(e) => changed(e.target.value, comp.run60Qualifiers) && run(updateCompetition(comp.id, { run60Qualifiers: Math.min(8, Math.max(1, Math.floor(Number(e.target.value)) || 4)) }))} />
         </label>
         <label>
           שמות בלוח הציבורי

@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatMeters, formatTime } from '../../domain/format';
-import { parseDistance, parseTimeParts, parseTimeText, splitTime } from '../../domain/parse';
+import { parseDistance, parseSprintTime, parseTimeParts, splitTime } from '../../domain/parse';
 import type { Attempt, ParseResult } from '../../domain/types';
+
+/** Enter saves and jumps to the next result box on the page (next runner / next attempt). */
+export function focusNextResult(el: HTMLInputElement) {
+  const all = [...document.querySelectorAll<HTMLInputElement>('input[data-result]:not(:disabled)')];
+  const next = el.hasAttribute('data-result') ? all[all.indexOf(el) + 1] : undefined;
+  el.blur();
+  if (next) {
+    next.focus();
+    next.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+/** Results are saved on Enter / leaving the field; the idle save is only a safety net. */
+const RESULT_IDLE_MS = 5000;
 
 /**
  * Local draft for one input. Commits on blur / Enter / 1.5s idle.
@@ -46,16 +60,16 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
       flush();
     },
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+      if (e.key === 'Enter') focusNextResult(e.target as HTMLInputElement);
     },
   };
 }
 
-export function TextField({ value, onCommit, placeholder, label, className = '', inputMode, error }: {
+export function TextField({ value, onCommit, placeholder, label, className = '', inputMode, error, delay, result }: {
   value: string; onCommit: (v: string) => void; placeholder?: string; label?: string; className?: string;
-  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']; error?: string | null;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']; error?: string | null; delay?: number; result?: boolean;
 }) {
-  const d = useDraft(value, onCommit);
+  const d = useDraft(value, onCommit, delay);
   return (
     <label className={`block ${className}`}>
       {label && <span className="mb-1 block text-sm text-slate-600">{label}</span>}
@@ -65,6 +79,8 @@ export function TextField({ value, onCommit, placeholder, label, className = '',
         placeholder={placeholder}
         inputMode={inputMode}
         autoComplete="off"
+        enterKeyHint={result ? 'next' : undefined}
+        data-result={result ? '' : undefined}
         onChange={(e) => d.onChange(e.target.value)}
         onFocus={d.onFocus}
         onBlur={d.onBlur}
@@ -88,6 +104,8 @@ export function ParsedField({ value, format, parse, onCommit, placeholder, label
       placeholder={placeholder}
       inputMode="decimal"
       error={error}
+      delay={RESULT_IDLE_MS}
+      result
       onCommit={(s) => {
         if (!s.trim()) {
           setError(null);
@@ -105,7 +123,7 @@ export function ParsedField({ value, format, parse, onCommit, placeholder, label
 }
 
 export const Time60Field = (p: { value: number | null; onCommit: (v: number | null) => void }) => (
-  <ParsedField {...p} label="זמן (שנ')" placeholder="9.85" format={formatTime} parse={parseTimeText} />
+  <ParsedField {...p} label="זמן (שנ')" placeholder="9.85" format={formatTime} parse={parseSprintTime} />
 );
 
 /** Two fields: minutes | seconds (no colon key on phone number pads). */
@@ -143,15 +161,15 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
       // commit after focus moved between the two inputs settles
       window.setTimeout(() => focused.current === 0 && commit(), 0);
     },
-    onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur(),
+    onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && focusNextResult(e.target as HTMLInputElement),
   };
   return (
     <div>
       <span className="mb-1 block text-sm text-slate-600">זמן (דקות | שניות)</span>
       <div className="flex items-center gap-1" dir="ltr">
-        <input className={`field w-16 text-center ${error ? 'field-error' : ''}`} inputMode="numeric" placeholder="1" value={min} onChange={(e) => setMin(e.target.value)} {...handlers} />
+        <input className={`field w-16 text-center ${error ? 'field-error' : ''}`} data-result="" enterKeyHint="next" inputMode="numeric" placeholder="1" value={min} onChange={(e) => setMin(e.target.value)} {...handlers} />
         <span className="text-2xl font-bold">:</span>
-        <input className={`field w-28 text-center ${error ? 'field-error' : ''}`} inputMode="decimal" placeholder="05.32" value={sec} onChange={(e) => setSec(e.target.value)} {...handlers} />
+        <input className={`field w-28 text-center ${error ? 'field-error' : ''}`} data-result="" enterKeyHint="next" inputMode="decimal" placeholder="05.32" value={sec} onChange={(e) => setSec(e.target.value)} {...handlers} />
       </div>
       {error && <span className="mt-1 block text-sm font-semibold text-red-700">{error}</span>}
     </div>
@@ -214,12 +232,14 @@ export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt
 }
 
 function AttemptInput({ value, onCommit, error }: { value: number | null; onCommit: (s: string) => void; error: string | null }) {
-  const d = useDraft(value === null ? '' : formatMeters(value), onCommit);
+  const d = useDraft(value === null ? '' : formatMeters(value), onCommit, RESULT_IDLE_MS);
   return (
     <>
       <input
         className={`field text-center ${error ? 'field-error' : ''}`}
         inputMode="decimal"
+        enterKeyHint="next"
+        data-result=""
         placeholder="3.45"
         value={d.value}
         onChange={(e) => d.onChange(e.target.value)}

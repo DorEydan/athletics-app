@@ -41,19 +41,19 @@ const ROWS: Row[] = [
   ['longJump', 'single', 6, 'girls', '10:45', 'longJump'],
   ['longJump', 'single', 6, 'boys', '11:15', 'longJump'],
   // high jump A / B (start height in cm)
-  ['highJump', 'single', 4, 'girls', '08:30', 'highJumpA', 95],
-  ['highJump', 'single', 4, 'boys', '09:00', 'highJumpA', 100],
-  ['highJump', 'single', 5, 'boys', '09:30', 'highJumpA', 105],
-  ['highJump', 'single', 5, 'girls', '08:30', 'highJumpB', 100],
-  ['highJump', 'single', 6, 'boys', '09:00', 'highJumpB', 105],
-  ['highJump', 'single', 6, 'girls', '10:00', 'highJumpB', 100],
+  ['highJump', 'single', 4, 'girls', '08:30', 'highJump', 95],
+  ['highJump', 'single', 4, 'boys', '09:00', 'highJump', 100],
+  ['highJump', 'single', 5, 'boys', '09:30', 'highJump', 105],
+  ['highJump', 'single', 5, 'girls', '08:30', 'highJump', 100],
+  ['highJump', 'single', 6, 'boys', '09:00', 'highJump', 105],
+  ['highJump', 'single', 6, 'girls', '10:00', 'highJump', 100],
   // shot put A / B
-  ['shotPut', 'single', 5, 'boys', '08:30', 'shotA'],
-  ['shotPut', 'single', 6, 'boys', '09:30', 'shotA'],
-  ['shotPut', 'single', 4, 'girls', '10:00', 'shotA'],
-  ['shotPut', 'single', 6, 'girls', '09:00', 'shotB'],
-  ['shotPut', 'single', 4, 'boys', '09:30', 'shotB'],
-  ['shotPut', 'single', 5, 'girls', '10:00', 'shotB'],
+  ['shotPut', 'single', 5, 'boys', '08:30', 'shot'],
+  ['shotPut', 'single', 6, 'boys', '09:30', 'shot'],
+  ['shotPut', 'single', 4, 'girls', '10:00', 'shot'],
+  ['shotPut', 'single', 6, 'girls', '09:00', 'shot'],
+  ['shotPut', 'single', 4, 'boys', '09:30', 'shot'],
+  ['shotPut', 'single', 5, 'girls', '10:00', 'shot'],
 ];
 
 export function eventId(d: Discipline, round: Round, grade: Grade | null, gender: Gender): string {

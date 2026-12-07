@@ -15,11 +15,17 @@ export function eventWarnings(ev: CompEvent): EntryWarning[] {
   const seenNames = new Set<string>();
   const seenBibs = new Set<string>();
   const perHeat = new Map<number, number>();
+  const seenLanes = new Set<string>();
 
   for (const [id, e] of Object.entries(ev.entries)) {
     const { result } = effectiveEntry(e, ev);
     if (result !== null && (result < lo || result > hi)) out.push({ entryId: id, message: 'תוצאה חריגה – לבדוק' });
     if (!e.schoolId) out.push({ entryId: id, message: 'חסר בית ספר' });
+    if (e.lane) {
+      const key = `${e.heat ?? 0}/${e.lane}`;
+      if (seenLanes.has(key)) out.push({ entryId: id, message: `מסלול ${e.lane}${e.heat ? ` במקצה ${e.heat}` : ''} תפוס פעמיים` });
+      seenLanes.add(key);
+    }
     if (relay) {
       const runners = e.runners ?? [];
       const girls = runners.slice(0, 3).filter(Boolean).length;
@@ -54,4 +60,19 @@ export function blockingProblems(ev: CompEvent, schoolName: Map<string, string>)
   return [...perSchool]
     .filter(([, n]) => n > ev.maxPerSchool!)
     .map(([sid, n]) => `${schoolName.get(sid) ?? sid}: ${n} רשומים, מותר ${ev.maxPerSchool} מבית ספר`);
+}
+
+/** Rows still waiting for a result: a time/mark, or a status such as "did not start". Blocks finishing. */
+export function missingResults(ev: CompEvent, schoolName: Map<string, string>): string[] {
+  const missing = Object.values(ev.entries)
+    .filter((e) => {
+      const eff = effectiveEntry(e, ev);
+      return eff.status === 'ok' && eff.result === null;
+    })
+    .sort((a, b) => (a.heat ?? 0) - (b.heat ?? 0) || (a.lane ?? 0) - (b.lane ?? 0));
+  if (!missing.length) return [];
+  const label = (e: (typeof missing)[number]) =>
+    ev.discipline === 'relay6x60' ? (schoolName.get(e.schoolId) ?? '?') : [e.bib && `#${e.bib}`, e.name].filter(Boolean).join(' ') || 'שורה ריקה';
+  const names = missing.slice(0, 6).map(label).join(', ') + (missing.length > 6 ? ` ועוד ${missing.length - 6}` : '');
+  return [`חסרה תוצאה ל-${missing.length}: ${names}. רשמו תוצאה, סמנו "לא התחיל", או מחקו שורה ריקה.`];
 }

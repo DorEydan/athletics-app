@@ -37,12 +37,24 @@ export function parseTimeText(input: string): ParseResult {
     const sec = parseInt(mm[2], 10);
     if (sec >= 60) return err('שניות חייבות להיות פחות מ-60');
     const frac = parseInt((mm[3] ?? '').padEnd(2, '0') || '0', 10);
-    return ok(min * 6000 + sec * 100 + frac);
+    const total = min * 6000 + sec * 100 + frac;
+    if (total === 0) return err('זמן חייב להיות גדול מאפס');
+    return ok(total);
   }
   const v = decimalToHundredths(s);
   if (v === null) return err('פורמט זמן לא תקין (לדוגמה 9.85)');
   if (v === 0) return err('זמן חייב להיות גדול מאפס');
   return ok(v);
+}
+
+/**
+ * 60m stopwatch time. Like parseTimeText, but 3–4 digits without a dot are read as the stopwatch
+ * shows them: "985" -> 9.85, "1012" -> 10.12 (no 60m run takes 985 seconds).
+ */
+export function parseSprintTime(input: string): ParseResult {
+  const s = clean(input);
+  if (/^\d{3,4}$/.test(s)) return ok(parseInt(s, 10));
+  return parseTimeText(input);
 }
 
 /** Two-field time input (minutes | seconds), for 350m and relay. */

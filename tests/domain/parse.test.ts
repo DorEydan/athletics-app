@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDistance, parseHeight, parseTimeParts, parseTimeText, splitTime } from '../../src/domain/parse';
+import { parseDistance, parseHeight, parseSprintTime, parseTimeParts, parseTimeText, splitTime } from '../../src/domain/parse';
 import { formatMeters, formatTime, initialName, displayName } from '../../src/domain/format';
 
 const v = (r: { ok: boolean; value?: number }) => (r.ok ? r.value : 'ERR');
@@ -60,5 +60,21 @@ describe('format', () => {
     expect(displayName({ name: 'דנה כהן' }, 'initial', 'אורנים', false)).toBe('דנה כ.');
     expect(displayName({ name: 'דנה כהן' }, 'none', 'אורנים', false)).toBe('');
     expect(displayName({ name: '' }, 'full', 'אורנים', true)).toBe('אורנים');
+  });
+});
+
+describe('zero times', () => {
+  it('rejects 0:00.00 in the minutes form', () => {
+    expect(parseTimeText('0:00.00').ok).toBe(false);
+    expect(parseTimeText('0:00').ok).toBe(false);
+  });
+});
+
+describe('parseSprintTime', () => {
+  it('reads stopwatch digits without a dot', () => {
+    expect(parseSprintTime('985')).toEqual({ ok: true, value: 985 });
+    expect(parseSprintTime('1012')).toEqual({ ok: true, value: 1012 });
+    expect(parseSprintTime('9.85')).toEqual({ ok: true, value: 985 });
+    expect(parseSprintTime('10')).toEqual({ ok: true, value: 1000 });
   });
 });

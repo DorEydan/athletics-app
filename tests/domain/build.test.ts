@@ -13,7 +13,7 @@ const scoring = { points: [3, 2, 1], relayMultiplier: 1 };
 const jumper = (name: string, hj: HjCard, extra: Partial<Entry> = {}): Entry => ({ name, schoolId: 's1', result: null, status: 'ok', hj, ...extra });
 const hjEvent = (entries: Record<string, Entry>): CompEvent => ({
   id: 'highJump-4-boys', discipline: 'highJump', grade: 4, gender: 'boys', round: 'single', scored: true, measure: 'height',
-  scheduledAt: '09:00', station: 'highJumpA', status: 'open', order: 0, entries,
+  scheduledAt: '09:00', station: 'highJump', status: 'open', order: 0, entries,
 });
 const places = (ev: CompEvent) => Object.fromEntries(rankEvent(ev, scoring).rows.map((r) => [r.entryId, r.place]));
 

@@ -7,6 +7,8 @@ import { paths, type SnapState } from '../../firebase/db';
 
 const KEY = 'athletics.livePublish';
 const DEBOUNCE_MS = 10_000;
+/** during a busy stretch the board still updates at least this often */
+const MAX_WAIT_MS = 30_000;
 
 /**
  * Publishes publicStandings/{compId} (PLAN.md §6.5).
@@ -20,6 +22,7 @@ export function usePublisher(compId: string | null, comp: SnapState<Competition 
   const [error, setError] = useState<string | null>(null);
   const lastJson = useRef<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  const pendingSince = useRef<number | null>(null);
 
   const ready = !!compId && !!comp.data && !comp.loading && !comp.fromCache && !events.loading && !events.fromCache && !schools.loading && !schools.fromCache;
 
@@ -59,10 +62,24 @@ export function usePublisher(compId: string | null, comp: SnapState<Competition 
 
   useEffect(() => {
     if (!live || !ready) return;
+    pendingSince.current ??= Date.now();
+    const wait = Math.max(0, Math.min(DEBOUNCE_MS, pendingSince.current + MAX_WAIT_MS - Date.now()));
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void publish(false), DEBOUNCE_MS);
+    timer.current = window.setTimeout(() => {
+      pendingSince.current = null;
+      void publish(false);
+    }, wait);
     return () => window.clearTimeout(timer.current);
   }, [live, ready, publish]);
+
+  // hiding the board or the names must reach the public at once, even without live publishing
+  const visibility = comp.data ? `${comp.data.publicLive}|${comp.data.publicNames}` : null;
+  const lastVisibility = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || visibility === null) return;
+    if (lastVisibility.current !== null && lastVisibility.current !== visibility) void publish(false);
+    lastVisibility.current = visibility;
+  }, [ready, visibility, publish]);
 
   const setLive = (v: boolean) => {
     localStorage.setItem(KEY, v ? '1' : '0');
