@@ -82,8 +82,7 @@ export function buildSeedEvents(): CompEvent[] {
     if (startHeightCm) ev.startHeightCm = startHeightCm;
     if (discipline === 'highJump') ev.heightStepCm = HJ_STEP_CM;
     if (discipline === 'longJump' || discipline === 'shotPut') ev.attemptsCount = 2;
-    // city rules: up to 2 per school in 350m, one relay team per school
-    if (discipline === 'run350') ev.maxPerSchool = 2;
+    // one relay team per school; no limit in the other events
     if (discipline === 'relay6x60') ev.maxPerSchool = 1;
     return ev;
   });
