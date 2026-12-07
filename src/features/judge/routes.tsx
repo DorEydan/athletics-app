@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router';
 import { JudgeEventPage, JudgeLayout, StationPicker } from './JudgePages';
+import { LanePage } from './LanePage';
 
 export default function JudgeRoutes() {
   return (
@@ -7,6 +8,7 @@ export default function JudgeRoutes() {
       <Route element={<JudgeLayout />}>
         <Route index element={<StationPicker />} />
         <Route path="event/:id" element={<JudgeEventPage />} />
+        <Route path="lane" element={<LanePage />} />
       </Route>
     </Routes>
   );

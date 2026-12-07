@@ -1,21 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import QRCode from 'qrcode';
-import { eventTitle, STATION_ORDER, STATIONS } from '../../data/disciplines';
-import { formatResult, STATUS_LABEL, teamName } from '../../domain/format';
+import { eventTitle, isRelay, STATION_ORDER, STATIONS } from '../../data/disciplines';
+import { formatResult } from '../../domain/format';
+import { describeAudit } from '../../domain/auditLog';
+import { parseStartList } from '../../domain/startList';
 import { rankEvent } from '../../domain/rank';
 import { computeStandings } from '../../domain/standings';
-import type { CompEvent, PublicNames } from '../../domain/types';
+import type { CompEvent, PublicNames, School } from '../../domain/types';
+import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
+import { AuditTable } from './LogPage';
 import { ErrorBox, Loading, Medal, Page, WarnBox } from '../../components/ui';
 import { EventEntry } from '../judge/EventEntry';
 import { useAdminCtx } from './AdminLayout';
 import {
   activateCompetition, backupCompetition, createCompetition, deleteCompetitionData, deleteSchool, listAudit, listCompetitions,
-  listJudges, readSecrets, restoreCompetition, rotateJudgeCode, saveSchools, setJudgeBlocked, updateCompetition, updateEventMeta,
+  listJudges, readSecrets, restoreCompetition, setFieldCode, saveSchools, setJudgeBlocked, updateCompetition, updateEventMeta,
   updateSchool,
 } from './adminOps';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const changed = (next: string, before: unknown) => next !== String(before ?? '');
 
 function todayInIsrael(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
@@ -171,29 +176,49 @@ export function EventAdminPage() {
   if (!event) return <Loading />;
   return (
     <Page title={eventTitle(event)} back="/admin">
-      <EventEntry comp={comp} event={event} allEvents={events} schools={schools} actor={actor} isAdmin />
+      <StartList key={event.id} compId={comp.id} event={event} schools={schools} actor={actor} />
+      <EventEntry key={`entry-${event.id}`} comp={comp} event={event} allEvents={events} schools={schools} actor={actor} isAdmin />
       <div className="card mt-6">
-        <div className="flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between">
           <h3 className="text-lg font-bold">היסטוריית שינויים</h3>
           <button className="btn-ghost" onClick={() => listAudit(comp.id, event.id).then(setAudit)}>
             {audit ? 'רענן' : 'הצג'}
           </button>
         </div>
-        {audit && (
-          <ul className="mt-2 max-h-96 space-y-1 overflow-y-auto text-sm">
-            {audit.map((a) => (
-              <li key={a.id} className="border-b py-1">
-                <b>{a.at?.toDate().toLocaleTimeString('he-IL') ?? '…'}</b> · {a.byName} · {a.action} {a.entryId && `· ${event.entries[a.entryId]?.name ?? a.entryId}`}
-                <div className="font-mono text-xs text-slate-600" dir="ltr">
-                  {JSON.stringify(a.before)} → {JSON.stringify(a.after)}
-                </div>
-              </li>
-            ))}
-            {!audit.length && <li>אין שינויים</li>}
-          </ul>
-        )}
+        {audit && (audit.length ? <AuditTable showEvent={false} lines={audit.map((a) => describeAudit(a, events, schools))} /> : <p>אין שינויים</p>)}
       </div>
     </Page>
+  );
+}
+
+/** HQ pastes the planned participants from Excel before the race. */
+function StartList({ compId, event, schools, actor }: { compId: string; event: CompEvent; schools: School[]; actor: Actor }) {
+  const [text, setText] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const relay = isRelay(event);
+  const parsed = useMemo(() => parseStartList(text, schools, relay, Object.values(event.entries)), [text, schools, relay, event.entries]);
+
+  const add = () => {
+    addEntries(compId, event.id, parsed.rows, actor)
+      .then(() => setMessage(`נוספו ${parsed.rows.length} שורות`))
+      .catch((e) => setMessage(errText(e)));
+    setText('');
+  };
+
+  return (
+    <details className="card mb-4">
+      <summary className="cursor-pointer text-lg font-bold">📋 טעינת רשימת זינוק מ-Excel</summary>
+      <p className="my-2 text-sm text-slate-600">
+        {relay ? 'עמודות: בית ספר, מסלול.' : 'עמודות לפי הסדר: מספר חזה, שם, בית ספר, מקצה, מסלול (מקצה ומסלול לא חובה).'} מעתיקים מ-Excel ומדביקים כאן.
+      </p>
+      <textarea className="field min-h-32" value={text} onChange={(e) => { setText(e.target.value); setMessage(null); }} />
+      {parsed.errors.map((e) => <div key={e} className="text-sm font-semibold text-red-700">{e}</div>)}
+      <button className="btn-primary mt-2" disabled={!parsed.rows.length} onClick={add}>
+        הוסף {parsed.rows.length || ''} שורות
+      </button>
+      {parsed.errors.length > 0 && parsed.rows.length > 0 && <span className="text-sm text-amber-800"> שורות עם שגיאה לא יתווספו.</span>}
+      {message && <div className="mt-1 font-semibold text-green-800">{message}</div>}
+    </details>
   );
 }
 
@@ -216,15 +241,15 @@ export function SetupPage() {
         <h2 className="text-xl font-bold sm:col-span-2">פרטים וניקוד</h2>
         <label>
           שם התחרות
-          <input className="field" defaultValue={comp.name} onBlur={(e) => run(updateCompetition(comp.id, { name: e.target.value }))} />
+          <input className="field" defaultValue={comp.name} onBlur={(e) => changed(e.target.value, comp.name) && run(updateCompetition(comp.id, { name: e.target.value }))} />
         </label>
         <label>
           תאריך
-          <input type="date" className="field" defaultValue={comp.date} onBlur={(e) => run(updateCompetition(comp.id, { date: e.target.value }))} />
+          <input type="date" className="field" defaultValue={comp.date} onBlur={(e) => changed(e.target.value, comp.date) && run(updateCompetition(comp.id, { date: e.target.value }))} />
         </label>
         <label>
           מקום
-          <input className="field" defaultValue={comp.venue} onBlur={(e) => run(updateCompetition(comp.id, { venue: e.target.value }))} />
+          <input className="field" defaultValue={comp.venue} onBlur={(e) => changed(e.target.value, comp.venue) && run(updateCompetition(comp.id, { venue: e.target.value }))} />
         </label>
         <label>
           נקודות למקומות 1,2,3 (מופרד בפסיקים)
@@ -235,21 +260,17 @@ export function SetupPage() {
             onBlur={(e) => {
               const pts = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number);
               if (!pts.length || pts.some((n) => !Number.isFinite(n) || n < 0)) return setError('ניקוד לא תקין');
-              run(updateCompetition(comp.id, { scoring: { ...comp.scoring, points: pts } }));
+              if (changed(pts.join(), comp.scoring.points.join())) run(updateCompetition(comp.id, { scoring: { ...comp.scoring, points: pts } }));
             }}
           />
         </label>
         <label>
           מכפיל שליחים
-          <input type="number" min={1} className="field" defaultValue={comp.scoring.relayMultiplier} onBlur={(e) => run(updateCompetition(comp.id, { scoring: { ...comp.scoring, relayMultiplier: Number(e.target.value) || 1 } }))} />
+          <input type="number" min={1} className="field" defaultValue={comp.scoring.relayMultiplier} onBlur={(e) => changed(e.target.value, comp.scoring.relayMultiplier) && run(updateCompetition(comp.id, { scoring: { ...comp.scoring, relayMultiplier: Number(e.target.value) || 1 } }))} />
         </label>
         <label>
           עולים לגמר 60 מ'
-          <input type="number" min={1} className="field" defaultValue={comp.run60Qualifiers} onBlur={(e) => run(updateCompetition(comp.id, { run60Qualifiers: Number(e.target.value) || 6 }))} />
-        </label>
-        <label>
-          מקסימום משתתפים מבית ספר במקצה (ריק = ללא)
-          <input type="number" min={1} className="field" defaultValue={comp.maxPerSchoolPerEvent ?? ''} onBlur={(e) => run(updateCompetition(comp.id, { maxPerSchoolPerEvent: e.target.value ? Number(e.target.value) : null }))} />
+          <input type="number" min={1} className="field" defaultValue={comp.run60Qualifiers} onBlur={(e) => changed(e.target.value, comp.run60Qualifiers) && run(updateCompetition(comp.id, { run60Qualifiers: Number(e.target.value) || 4 }))} />
         </label>
         <label>
           שמות בלוח הציבורי
@@ -271,7 +292,7 @@ export function SetupPage() {
           {schools.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-2">
               <input className="field flex-1" defaultValue={s.name} onBlur={(e) => e.target.value.trim() && e.target.value !== s.name && run(updateSchool(comp.id, s.id, { name: e.target.value.trim() }))} />
-              <input className="field w-32" placeholder="שם קצר" defaultValue={s.shortName ?? ''} onBlur={(e) => run(updateSchool(comp.id, s.id, { shortName: e.target.value.trim() }))} />
+              <input className="field w-32" placeholder="שם קצר" defaultValue={s.shortName ?? ''} onBlur={(e) => changed(e.target.value.trim(), s.shortName) && run(updateSchool(comp.id, s.id, { shortName: e.target.value.trim() }))} />
               <button className="btn-ghost text-red-700" onClick={() => window.confirm(`למחוק את ${s.name}?`) && run(deleteSchool(comp.id, s.id, events), 'נמחק')}>
                 🗑
               </button>
@@ -293,22 +314,30 @@ export function SetupPage() {
           <table className="w-full min-w-[40rem] text-sm">
             <thead>
               <tr className="text-right">
-                <th>מקצה</th><th>שעה</th><th>תחנה</th><th>גובה התחלה/ניסיונות</th><th>מנוקד</th>
+                <th>מקצה</th><th>שעה</th><th>תחנה</th><th>גובה התחלה / קפיצה (ס"מ), או ניסיונות</th><th>מקס' מבית ספר</th><th>מנוקד</th>
               </tr>
             </thead>
             <tbody>
               {events.map((e) => (
                 <tr key={e.id} className="border-t">
                   <td className="py-1">{eventTitle(e)}</td>
-                  <td><input className="field min-h-9 w-24 py-1" defaultValue={e.scheduledAt} onBlur={(x) => /^\d{2}:\d{2}$/.test(x.target.value) && run(updateEventMeta(comp.id, e.id, { scheduledAt: x.target.value }))} /></td>
+                  <td><input className="field min-h-9 w-24 py-1" defaultValue={e.scheduledAt} onBlur={(x) => /^\d{2}:\d{2}$/.test(x.target.value) && changed(x.target.value, e.scheduledAt) && run(updateEventMeta(comp.id, e.id, { scheduledAt: x.target.value }))} /></td>
                   <td>
                     <select className="field min-h-9 py-1" value={e.station} onChange={(x) => run(updateEventMeta(comp.id, e.id, { station: x.target.value as CompEvent['station'] }))}>
                       {STATION_ORDER.map((s) => <option key={s} value={s}>{STATIONS[s]}</option>)}
                     </select>
                   </td>
                   <td>
-                    {e.measure === 'height' && <input className="field min-h-9 w-24 py-1" type="number" defaultValue={e.startHeightCm} onBlur={(x) => run(updateEventMeta(comp.id, e.id, { startHeightCm: Number(x.target.value) || undefined }))} />}
-                    {e.attemptsCount !== undefined && <input className="field min-h-9 w-20 py-1" type="number" min={1} max={6} defaultValue={e.attemptsCount} onBlur={(x) => run(updateEventMeta(comp.id, e.id, { attemptsCount: Number(x.target.value) || 3 }))} />}
+                    {e.measure === 'height' && (
+                      <span className="flex gap-1">
+                        <input className="field min-h-9 w-20 py-1" type="number" aria-label="גובה התחלה" defaultValue={e.startHeightCm} onBlur={(x) => changed(x.target.value, e.startHeightCm) && run(updateEventMeta(comp.id, e.id, { startHeightCm: Number(x.target.value) || undefined }))} />
+                        <input className="field min-h-9 w-16 py-1" type="number" min={1} aria-label="קפיצת גובה" defaultValue={e.heightStepCm ?? 5} onBlur={(x) => changed(x.target.value, e.heightStepCm ?? 5) && run(updateEventMeta(comp.id, e.id, { heightStepCm: Number(x.target.value) || 5 }))} />
+                      </span>
+                    )}
+                    {e.attemptsCount !== undefined && <input className="field min-h-9 w-20 py-1" type="number" min={1} max={6} defaultValue={e.attemptsCount} onBlur={(x) => changed(x.target.value, e.attemptsCount) && run(updateEventMeta(comp.id, e.id, { attemptsCount: Number(x.target.value) || 2 }))} />}
+                  </td>
+                  <td>
+                    <input className="field min-h-9 w-16 py-1" type="number" min={1} aria-label="מקסימום מבית ספר" defaultValue={e.maxPerSchool ?? ''} onBlur={(x) => changed(x.target.value, e.maxPerSchool) && run(updateEventMeta(comp.id, e.id, { maxPerSchool: Number(x.target.value) || undefined }))} />
                   </td>
                   <td className="text-center">
                     <input type="checkbox" className="h-5 w-5" checked={e.scored} onChange={(x) => run(updateEventMeta(comp.id, e.id, { scored: x.target.checked }))} />
@@ -328,16 +357,20 @@ export function SetupPage() {
 export function JudgesPage() {
   const { compId } = useAdminCtx();
   const [code, setCode] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
   const [qr, setQr] = useState<string | null>(null);
   const [judges, setJudges] = useState<Awaited<ReturnType<typeof listJudges>>>([]);
   const [error, setError] = useState<string | null>(null);
-  const url = code ? `${window.location.origin}/join#code=${code}` : '';
+  // the QR opens the sign-in page only; the code is typed by hand
+  const url = `${window.location.origin}/join`;
 
   const load = async () => {
     if (!compId) return;
     try {
       const s = await readSecrets();
-      setCode(s?.compId === compId ? s.judgeCode : null);
+      const current = s?.compId === compId ? s.judgeCode : null;
+      setCode(current);
+      setDraft(current ?? DEFAULT_FIELD_CODE);
       setJudges(await listJudges(compId));
     } catch (e) {
       setError(errText(e));
@@ -348,31 +381,42 @@ export function JudgesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compId]);
   useEffect(() => {
-    if (url) QRCode.toDataURL(url, { width: 512, margin: 2, errorCorrectionLevel: 'M' }).then(setQr);
+    QRCode.toDataURL(url, { width: 512, margin: 2, errorCorrectionLevel: 'M' }).then(setQr);
   }, [url]);
 
   if (!compId) return <NoComp />;
+  const saveCode = () => {
+    setError(null);
+    if (code && !window.confirm('להחליף קוד? כל צוות השטח ינותק ויצטרך להקליד את הקוד החדש.')) return;
+    setFieldCode(compId, draft).then(load).catch((e) => setError(errText(e)));
+  };
+
   return (
-    <Page title="משגיחים">
+    <Page title="צוות שטח">
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="card mb-4 text-center">
-        <h2 className="text-xl font-bold">סרקו במצלמה של הטלפון</h2>
-        {qr && <img src={qr} alt="QR כניסת משגיח" className="mx-auto my-3 w-72 max-w-full" />}
-        <div className="font-mono text-3xl tracking-widest" dir="ltr">{code ?? '—'}</div>
-        <div className="mt-1 break-all text-sm text-slate-600" dir="ltr">{url}</div>
-        <div className="no-print mt-3 flex flex-wrap justify-center gap-2">
-          <button className="btn-secondary" onClick={() => window.print()}>🖨 הדפס</button>
-          <button
-            className="btn-danger"
-            onClick={() => window.confirm('להחליף קוד? כל המשגיחים המחוברים ינותקו ויצטרכו לסרוק מחדש.') && rotateJudgeCode(compId).then(load).catch((e) => setError(errText(e)))}
-          >
-            🔄 החלף קוד
+        <h2 className="text-xl font-bold">סרקו במצלמה, והקלידו את הקוד שקיבלתם מהמטה</h2>
+        {qr && <img src={qr} alt="QR לדף הכניסה" className="mx-auto my-3 w-72 max-w-full" />}
+        <div className="break-all text-sm text-slate-600" dir="ltr">{url}</div>
+        <div className="no-print mt-3">
+          <button className="btn-secondary" onClick={() => window.print()}>🖨 הדפס (בלי הקוד)</button>
+        </div>
+      </div>
+      <div className="card no-print mb-4">
+        <h2 className="mb-2 text-xl font-bold">
+          הקוד לשטח: <span className="font-mono" dir="ltr">{code ?? 'לא נקבע'}</span>
+        </h2>
+        <div className="flex flex-wrap gap-2">
+          <input className="field w-48" dir="ltr" value={draft} onChange={(e) => setDraft(e.target.value)} autoCapitalize="none" aria-label="קוד חדש" />
+          <button className="btn-danger" disabled={!draft.trim() || draft.trim().toLowerCase() === code} onClick={saveCode}>
+            {code ? 'החלף קוד' : 'קבע קוד'}
           </button>
         </div>
+        <p className="mt-2 text-sm text-slate-600">מי שיודע את הקוד יכול להזין ולעדכן תוצאות בלבד. לא משנה אם מקלידים באותיות גדולות או קטנות.</p>
       </div>
       <div className="card no-print">
         <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-xl font-bold">משגיחים שהצטרפו ({judges.length})</h2>
+          <h2 className="text-xl font-bold">הצטרפו ({judges.length})</h2>
           <button className="btn-ghost" onClick={() => void load()}>רענן</button>
         </div>
         <ul className="space-y-1">
@@ -381,13 +425,13 @@ export function JudgesPage() {
               <span className="flex-1">
                 {j.name} {j.code !== code && <span className="text-sm text-slate-500">(קוד ישן – מנותק)</span>}
               </span>
-              <button className="btn-ghost text-sm" onClick={() => setJudgeBlocked(j.uid, !j.blocked).then(load).catch((e) => setError(errText(e)))}>
+              <button className="btn-ghost text-sm" onClick={() => setJudgeBlocked(compId, j.uid, j.name, !j.blocked).then(load).catch((e) => setError(errText(e)))}>
                 {j.blocked ? 'בטל חסימה' : 'חסום'}
               </button>
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-sm text-slate-600">חסימה עוצרת משגיח אחד. כדי לנתק בוודאות את כולם – החלף קוד.</p>
+        <p className="mt-2 text-sm text-slate-600">חסימה עוצרת אדם אחד. כדי לנתק בוודאות את כולם – החליפו קוד.</p>
       </div>
     </Page>
   );
@@ -419,7 +463,7 @@ export function CeremonyPage() {
                   <li key={x.entryId} className="flex gap-2">
                     <Medal place={x.place} />
                     <span className="flex-1">
-                      {e.discipline === 'relay6x60' ? teamName(schoolName.get(x.entry.schoolId) ?? '?', x.entry.teamLabel) : `${x.entry.name} · ${schoolName.get(x.entry.schoolId) ?? '?'}`}
+                      {isRelay(e) ? (schoolName.get(x.entry.schoolId) ?? '?') : `${x.entry.name} · ${schoolName.get(x.entry.schoolId) ?? '?'}`}
                     </span>
                     <span dir="ltr">{formatResult(e.measure, x.result)}</span>
                   </li>
@@ -428,6 +472,14 @@ export function CeremonyPage() {
             </div>
           );
         })}
+      </div>
+      <div className="card mt-6">
+        <h2 className="mb-2 text-xl font-bold">🎉 גביע המורל</h2>
+        <select className="field no-print" value={comp.moraleSchoolId ?? ''} onChange={(x) => void updateCompetition(comp.id, { moraleSchoolId: x.target.value })} aria-label="הזוכה בגביע המורל">
+          <option value="">טרם נבחר</option>
+          {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        {comp.moraleSchoolId && <div className="mt-2 text-2xl font-bold">{schoolName.get(comp.moraleSchoolId)}</div>}
       </div>
       <div className="card print-break mt-6">
         <h2 className="mb-3 text-2xl font-bold">דירוג בתי הספר (להקראה מהמקום השלישי לראשון)</h2>
@@ -460,7 +512,7 @@ export function ManagePage() {
   const { compId, comp } = useAdminCtx();
   const [list, setList] = useState<{ id: string; name: string; date: string }[]>([]);
   const [name, setName] = useState('אליפות אתלטיקה קלה');
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState('2027-02-25');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reload = () => listCompetitions().then(setList).catch((e) => setError(errText(e)));
@@ -504,7 +556,7 @@ export function ManagePage() {
                 {c.name} · {c.date} {c.id === compId && <b className="text-green-700">(פעילה)</b>}
               </span>
               {c.id !== compId && (
-                <button className="btn-secondary min-h-9 text-sm" disabled={busy} onClick={() => window.confirm('להפוך לפעילה? הקוד יוחלף והמשגיחים ינותקו.') && run(() => activateCompetition(c.id))}>
+                <button className="btn-secondary min-h-9 text-sm" disabled={busy} onClick={() => window.confirm('להפוך לפעילה? צוות השטח של התחרות הנוכחית ינותק.') && run(() => activateCompetition(c.id))}>
                   הפוך לפעילה
                 </button>
               )}
@@ -568,4 +620,3 @@ export function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-export { STATUS_LABEL };

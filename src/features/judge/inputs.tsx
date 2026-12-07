@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatMeters, formatTime } from '../../domain/format';
-import { parseDistance, parseHeight, parseTimeParts, parseTimeText, splitTime } from '../../domain/parse';
+import { parseDistance, parseTimeParts, parseTimeText, splitTime } from '../../domain/parse';
 import type { Attempt, ParseResult } from '../../domain/types';
 
 /**
@@ -72,7 +72,7 @@ export function TextField({ value, onCommit, placeholder, label, className = '',
   );
 }
 
-/** Parsed numeric input (60m time / high jump). */
+/** Parsed numeric input (60m time). */
 export function ParsedField({ value, format, parse, onCommit, placeholder, label }: {
   value: number | null; format: (v: number) => string; parse: (s: string) => ParseResult;
   onCommit: (v: number | null) => void; placeholder: string; label: string;
@@ -103,10 +103,6 @@ export function ParsedField({ value, format, parse, onCommit, placeholder, label
 
 export const Time60Field = (p: { value: number | null; onCommit: (v: number | null) => void }) => (
   <ParsedField {...p} label="זמן (שנ')" placeholder="9.85" format={formatTime} parse={parseTimeText} />
-);
-
-export const HeightField = (p: { value: number | null; onCommit: (v: number | null) => void }) => (
-  <ParsedField {...p} label="גובה שעבר (מ')" placeholder="1.05" format={formatMeters} parse={parseHeight} />
 );
 
 /** Two fields: minutes | seconds (no colon key on phone number pads). */
@@ -230,5 +226,32 @@ function AttemptInput({ value, onCommit, error }: { value: number | null; onComm
       />
       {error && <span className="text-xs font-semibold text-red-700">{error}</span>}
     </>
+  );
+}
+
+/** Relay line-up, optional: 3 girls then 3 boys. */
+export function RunnersField({ runners, onCommit }: { runners: string[]; onCommit: (r: string[]) => void }) {
+  const list = Array.from({ length: 6 }, (_, i) => runners[i] ?? '');
+  // one array in the database: build each change on the latest local copy (see AttemptsField)
+  const latest = useRef(list);
+  const key = JSON.stringify(list);
+  useEffect(() => {
+    latest.current = JSON.parse(key);
+  }, [key]);
+  const set = (i: number, v: string) => {
+    const next = [...latest.current];
+    next[i] = v.trim();
+    latest.current = next;
+    onCommit(next);
+  };
+  return (
+    <details className="rounded-lg border-2 border-slate-200 p-2">
+      <summary className="cursor-pointer font-semibold">שמות הרצים (לא חובה) · {list.filter(Boolean).length}/6</summary>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {list.map((r, i) => (
+          <TextField key={i} label={i < 3 ? `בת ${i + 1}` : `בן ${i - 2}`} value={r} onCommit={(v) => set(i, v)} />
+        ))}
+      </div>
+    </details>
   );
 }

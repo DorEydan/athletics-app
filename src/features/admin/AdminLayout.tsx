@@ -1,15 +1,13 @@
 import { NavLink, Outlet, useOutletContext } from 'react-router';
 import type { User } from 'firebase/auth';
 import type { CompEvent, Competition, School } from '../../domain/types';
-import { isAdminUser, logOut, signInAdmin, useUser } from '../../firebase/auth';
-import { ADMIN_EMAILS, USE_EMULATORS } from '../../firebase/init';
+import { isAdminUser, logOut, signInOwner, useUser } from '../../firebase/auth';
+import { USE_EMULATORS } from '../../firebase/init';
 import { useActiveCompId, useCompetition, useEvents, useSchools, type Actor } from '../../firebase/db';
 import { ErrorBox, Loading, Page } from '../../components/ui';
 import { OutboxBanner, SyncBadge } from '../../components/SyncStatus';
 import { usePublisher, type PublisherState } from './Publisher';
 import { useState } from 'react';
-import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { getFbAuth } from '../../firebase/auth';
 
 export interface AdminCtx {
   compId: string | null;
@@ -29,6 +27,7 @@ const NAV: [string, string][] = [
   ['/admin', 'מטה'],
   ['/admin/setup', 'הגדרות'],
   ['/admin/judges', 'משגיחים'],
+  ['/admin/log', 'יומן'],
   ['/admin/ceremony', 'טקס'],
   ['/admin/export', 'ייצוא'],
   ['/admin/manage', 'תחרויות'],
@@ -52,7 +51,7 @@ function AdminShell({ user }: { user: User }) {
   if (active.loading) return <Loading />;
   const ctx: AdminCtx = {
     compId, comp: comp.data, events: events.data, schools: schools.data,
-    actor: { uid: user.uid, name: user.displayName || user.email || 'מנהל' }, publisher, user,
+    actor: { uid: user.uid, name: 'מנהל' }, publisher, user,
   };
 
   return (
@@ -79,7 +78,7 @@ function AdminShell({ user }: { user: User }) {
       </div>
       <div className="mx-auto max-w-6xl px-3">
         <OutboxBanner />
-        {(comp.error || events.error) && <ErrorBox>שגיאת הרשאה: {comp.error || events.error}. ודא שהכתובת {user.email} מופיעה ב-firestore.rules.</ErrorBox>}
+        {(comp.error || events.error) && <ErrorBox>שגיאת הרשאה: {comp.error || events.error}. ודאו שמזהה החשבון ({user.uid}) מופיע ב-firestore.rules (scripts/set-owners.mjs).</ErrorBox>}
       </div>
       <Outlet context={ctx} />
     </>
@@ -87,31 +86,47 @@ function AdminShell({ user }: { user: User }) {
 }
 
 function AdminSignIn({ user }: { user: User | null }) {
+  const [password, setPassword] = useState('');
+  const [backup, setBackup] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const signIn = async () => {
+
+  const signIn = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
+    setBusy(true);
     try {
-      if (USE_EMULATORS) {
-        // Auth emulator: fake Google account with the first admin email
-        const email = ADMIN_EMAILS[0] ?? 'admin@example.com';
-        const cred = GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true }));
-        await signInWithCredential(getFbAuth(), cred);
-      } else await signInAdmin();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      await signInOwner(password, backup);
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? '';
+      setError(
+        code === 'auth/too-many-requests' ? 'יותר מדי ניסיונות. המתינו כמה דקות או השתמשו בחשבון הרזרבי.'
+        : code === 'auth/network-request-failed' ? 'אין רשת'
+        : 'הסיסמה שגויה',
+      );
+    } finally {
+      setBusy(false);
     }
   };
+
   return (
     <Page title="כניסת מנהל" back="/">
-      <div className="card space-y-4">
-        {user && !user.isAnonymous && <ErrorBox>החשבון {user.email} אינו מורשה כמנהל.</ErrorBox>}
-        {user?.isAnonymous && <p>אתה מחובר כמשגיח במכשיר הזה. כניסת מנהל תחליף את החיבור.</p>}
-        <button className="btn-primary w-full" onClick={signIn}>
-          כניסה עם Google
+      <form className="card space-y-4" onSubmit={signIn}>
+        {user?.isAnonymous && <p>המכשיר הזה מחובר כצוות שטח. כניסת מנהל תחליף את החיבור.</p>}
+        <label className="block">
+          <span className="mb-1 block">סיסמת מנהל</span>
+          <input type="password" className="field" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
+          חשבון רזרבי
+        </label>
+        <button className="btn-primary w-full" disabled={busy || !password}>
+          {busy ? 'מתחבר…' : 'כניסה'}
         </button>
-        {USE_EMULATORS && <p className="text-sm text-slate-600">מצב פיתוח (Emulator): כניסה כ-{ADMIN_EMAILS[0] ?? 'admin@example.com'}</p>}
+        {USE_EMULATORS && <p className="text-sm text-slate-600">מצב פיתוח (Emulator): הסיסמה נמצאת ב-scripts/emulator-owner.mjs</p>}
         {error && <ErrorBox>{error}</ErrorBox>}
-      </div>
+      </form>
     </Page>
   );
 }

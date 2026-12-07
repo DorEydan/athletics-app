@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import { DISCIPLINES, eventTitle, categoryLabel } from '../../data/disciplines';
-import { formatResult, STATUS_LABEL, teamName } from '../../domain/format';
+import { formatResult, STATUS_LABEL } from '../../domain/format';
+import { describeAudit } from '../../domain/auditLog';
+import { hjHistory } from '../../domain/highJump';
 import { rankEvent } from '../../domain/rank';
 import { computeStandings } from '../../domain/standings';
 import type { Discipline } from '../../domain/types';
 import { ErrorBox, Page } from '../../components/ui';
 import { useAdminCtx } from './AdminLayout';
 import { downloadBlob } from './AdminPages';
+import { listAudit } from './adminOps';
+import { logTime } from './LogPage';
 
 export default function ExportPage() {
   const { comp, events, schools } = useAdminCtx();
@@ -40,7 +44,7 @@ export default function ExportPage() {
 
       const cols = [
         { header: 'מקצה', key: 'event', width: 34 }, { header: 'כיתה/מין', key: 'cat', width: 12 }, { header: 'מקום', key: 'place', width: 8 },
-        { header: 'שם', key: 'name', width: 26 }, { header: 'בית ספר', key: 'school', width: 26 }, { header: 'תוצאה', key: 'result', width: 12 },
+        { header: 'חזה', key: 'bib', width: 8 }, { header: 'שם', key: 'name', width: 26 }, { header: 'בית ספר', key: 'school', width: 26 }, { header: 'תוצאה', key: 'result', width: 12 },
         { header: 'ניסיונות', key: 'attempts', width: 22 }, { header: 'סטטוס', key: 'status', width: 12 }, { header: 'נקודות', key: 'points', width: 8 },
       ];
       const pod = sheet('פודיומים', cols);
@@ -54,9 +58,10 @@ export default function ExportPage() {
           const school = schoolName.get(x.entry.schoolId) ?? '?';
           const row = {
             event: eventTitle(e), cat: categoryLabel(e), place: x.unresolvedTie ? 'שוויון' : x.place ?? '',
-            name: e.discipline === 'relay6x60' ? `${teamName(school, x.entry.teamLabel)}${x.entry.name ? ` (${x.entry.name})` : ''}` : x.entry.name,
+            bib: x.entry.bib ?? '',
+            name: e.discipline === 'relay6x60' ? `${school}${x.entry.name ? ` (${x.entry.name})` : ''}` : x.entry.name,
             school, result: formatResult(e.measure, x.result),
-            attempts: x.entry.attempts?.map((a) => (a === null ? '-' : a === 'X' ? 'X' : formatResult('distance', a).replace(" מ'", ''))).join(' | ') ?? '',
+            attempts: x.entry.hj ? hjHistory(x.entry.hj) : x.entry.attempts?.map((a) => (a === null ? '-' : a === 'X' ? 'X' : formatResult('distance', a).replace(" מ'", ''))).join(' | ') ?? '',
             status: STATUS_LABEL[x.status], points: x.points,
           };
           all.addRow(row);
@@ -64,6 +69,15 @@ export default function ExportPage() {
           if (e.scored && x.place !== null && x.place <= 3) pod.addRow(row);
         }
       }
+      const log = sheet('יומן', [
+        { header: 'שעה', key: 'time', width: 12 }, { header: 'מי', key: 'who', width: 22 }, { header: 'מקצה', key: 'event', width: 34 },
+        { header: 'חזה', key: 'bib', width: 8 }, { header: 'ילד/ה', key: 'athlete', width: 22 }, { header: 'מה השתנה', key: 'change', width: 50 },
+      ]);
+      for (const record of await listAudit(comp.id)) {
+        const line = describeAudit(record, events, schools);
+        log.addRow({ ...line, time: logTime(line.at) });
+      }
+
       const buf = await wb.xlsx.writeBuffer();
       downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `תוצאות-${comp.name}.xlsx`);
     } catch (e) {
@@ -77,7 +91,7 @@ export default function ExportPage() {
     <Page title="ייצוא">
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="card space-y-3">
-        <p>קובץ Excel עם גיליונות: דירוג בתי ספר, פודיומים, כל התוצאות וגיליון לכל תחום. נפתח גם ב-Google Sheets (העלאה ל-Drive ← פתח עם Google Sheets).</p>
+        <p>קובץ Excel עם גיליונות: דירוג בתי ספר, פודיומים, כל התוצאות, גיליון לכל תחום ויומן "מי עדכן מה". נפתח גם ב-Google Sheets (העלאה ל-Drive ← פתח עם Google Sheets).</p>
         <button className="btn-primary" disabled={busy} onClick={exportExcel}>
           {busy ? 'מכין…' : '⬇ הורד Excel'}
         </button>

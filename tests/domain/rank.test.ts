@@ -67,10 +67,10 @@ describe('rankEvent', () => {
     expect(r.rows[0].place).toBe(1);
   });
 
-  it('relay multiplier and several teams per school', () => {
+  it('relay multiplier', () => {
     const r = rankEvent(
       ev({ discipline: 'relay6x60', grade: null, gender: 'mixed', entries: {
-        a: e('', 's1', 6000, { teamLabel: 'א' }), b: e('', 's1', 6100, { teamLabel: 'ב' }), c: e('', 's2', 6050, { teamLabel: 'א' }),
+        a: e('', 's1', 6000), b: e('', 's1', 6100), c: e('', 's2', 6050),
       } }),
       { points: [3, 2, 1], relayMultiplier: 2 },
     );

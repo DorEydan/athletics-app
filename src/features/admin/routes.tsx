@@ -5,6 +5,7 @@ import AdminLayout from './AdminLayout';
 import { CeremonyPage, Dashboard, EventAdminPage, JudgesPage, ManagePage, SetupPage } from './AdminPages';
 
 const ExportPage = lazy(() => import('./ExportPage'));
+const LogPage = lazy(() => import('./LogPage'));
 
 export default function AdminRoutes() {
   return (
@@ -14,6 +15,7 @@ export default function AdminRoutes() {
         <Route path="event/:id" element={<EventAdminPage />} />
         <Route path="setup" element={<SetupPage />} />
         <Route path="judges" element={<JudgesPage />} />
+        <Route path="log" element={<Suspense fallback={<Loading />}><LogPage /></Suspense>} />
         <Route path="ceremony" element={<CeremonyPage />} />
         <Route path="export" element={<Suspense fallback={<Loading />}><ExportPage /></Suspense>} />
         <Route path="manage" element={<ManagePage />} />

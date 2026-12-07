@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import { categoryLabel, eventTitle, isFieldWithAttempts, isRelay, STATIONS, usesMinutes } from '../../data/disciplines';
-import { formatResult, STATUS_LABEL, teamName } from '../../domain/format';
+import { categoryLabel, eventTitle, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
+import { formatResult, STATUS_LABEL } from '../../domain/format';
 import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank';
 import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
-import { duplicateTeams, eventWarnings } from '../../domain/validate';
+import { blockingProblems, eventWarnings } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
-import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, type Actor } from '../../firebase/db';
+import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
-import { AttemptsField, HeightField, TextField, Time60Field, TimeMinSecField } from './inputs';
+import { BarPicker, currentBar, HighJumpMarks } from './HighJump';
+import { AttemptsField, RunnersField, TextField, Time60Field, TimeMinSecField } from './inputs';
 
 interface Props {
   comp: Competition;
@@ -17,8 +18,6 @@ interface Props {
   actor: Actor;
   isAdmin: boolean;
 }
-
-const TEAM_LABELS = ['א', 'ב', 'ג', 'ד', 'ה'];
 
 function sortKey(id: string, e: Entry, localOrder: Map<string, number>): [number, number, number, number] {
   const created = (e.createdAt as { seconds?: number } | null | undefined)?.seconds ?? Number.MAX_SAFE_INTEGER;
@@ -34,9 +33,11 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
   const locked = event.status === 'locked';
   const canEdit = isAdmin || !locked;
   const ranking = useMemo(() => rankEvent(event, comp.scoring), [event, comp.scoring]);
-  const warnings = useMemo(() => eventWarnings(event, comp.maxPerSchoolPerEvent), [event, comp.maxPerSchoolPerEvent]);
-  const dupTeams = useMemo(() => new Set(duplicateTeams(event)), [event]);
+  const warnings = useMemo(() => eventWarnings(event), [event]);
   const schoolName = useMemo(() => new Map(schools.map((s) => [s.id, s.name])), [schools]);
+  const blocking = useMemo(() => blockingProblems(event, schoolName), [event, schoolName]);
+  const highJump = event.discipline === 'highJump';
+  const [bar, setBar] = useState(() => currentBar(event));
   const rowById = useMemo(() => new Map(ranking.rows.map((r) => [r.entryId, r])), [ranking]);
 
   const ids = useMemo(() => {
@@ -52,12 +53,13 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
 
-  const save = (entryId: string, patch: Partial<Entry>, resultChanged: boolean) => {
+  const save = (entryId: string, patch: EntryPatch, resultChanged: boolean) => {
     const existing = event.entries[entryId];
     const isNew = !existing;
-    let full: Partial<Entry> = patch;
+    let full: EntryPatch = patch;
     if (isNew) full = { name: '', schoolId: '', result: null, status: 'ok', ...patch };
-    if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(fail);
+    // a refused automatic "open" (someone already submitted) is harmless: the result is a separate write
+    if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(() => {});
     const label = `${(full.name ?? existing?.name) || 'ללא שם'} – ${eventTitle(event)}`;
     writeEntry(comp.id, event.id, entryId, full, actor, { before: existing ?? null, isNew, label, clearTiebreak: resultChanged && !!existing?.tiebreak }).catch(fail);
   };
@@ -70,9 +72,9 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
   };
 
   const finish = () => {
-    if (ranking.blockingTie) return;
+    if (ranking.blockingTie || blocking.length) return;
     const n = ranking.rows.filter((r) => r.place !== null).length;
-    const podium = ranking.rows.filter((r) => r.place !== null && r.place <= 3).map((r) => `${r.place}. ${r.entry.name || teamName(schoolName.get(r.entry.schoolId) ?? '', r.entry.teamLabel)}`).join('\n');
+    const podium = ranking.rows.filter((r) => r.place !== null && r.place <= 3).map((r) => `${r.place}. ${(!isRelay(event) && r.entry.name) || schoolName.get(r.entry.schoolId) || '?'}`).join('\n');
     const warn = warnings.length ? `\n\n⚠️ ${warnings.length} אזהרות – לבדוק לפני סיום.` : '';
     if (window.confirm(`לסיים את המקצה?\n${n} מתחרים עם תוצאה.\n\n${podium}${warn}`)) {
       setEventStatus(comp.id, event.id, 'submitted', actor).catch(fail);
@@ -81,6 +83,8 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
 
   const heatsOfCategory = event.round === 'heats' ? allEvents.filter((e) => e.qualifiesTo === event.qualifiesTo) : [];
   const finalEvent = event.qualifiesTo ? allEvents.find((e) => e.id === event.qualifiesTo) : undefined;
+
+  const heatsDone = heatsOfCategory.every((e) => e.status === 'submitted' || e.status === 'locked');
 
   const generateFinal = (copyHeatTimes: boolean) => {
     if (!finalEvent) return;
@@ -107,6 +111,8 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         <span>·</span>
         <span>{STATIONS[event.station]}</span>
         {event.startHeightCm && <span>· גובה התחלה {formatResult('height', event.startHeightCm)}</span>}
+        {shotWeightKg(event) && <span className="font-bold">· כדור {shotWeightKg(event)} ק"ג</span>}
+        {event.maxPerSchool && <span>· עד {event.maxPerSchool} מבית ספר</span>}
         {!event.scored && <span className="rounded bg-slate-100 px-2 text-sm">לא מנוקד</span>}
         <StatusChip status={event.status} />
       </div>
@@ -147,6 +153,16 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         />
       )}
 
+      {blocking.length > 0 && (
+        <ErrorBox>
+          ⛔ אי אפשר לסיים את המקצה:
+          {blocking.map((b) => (
+            <div key={b}>{b}</div>
+          ))}
+        </ErrorBox>
+      )}
+      {highJump && <BarPicker event={event} bar={bar} onChange={setBar} />}
+
       {warnings.filter((w) => w.entryId === null).map((w, i) => (
         <WarnBox key={i}>{w.message}</WarnBox>
       ))}
@@ -161,8 +177,9 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
             ranked={rowById.get(id)}
             schools={schools}
             disabled={!canEdit}
-            showHeatLane={isTrack && !relay}
-            warnings={[...warnings.filter((w) => w.entryId === id).map((w) => w.message), ...(dupTeams.has(id) ? ['קבוצה כפולה'] : [])]}
+            showHeatLane={isTrack}
+            bar={bar}
+            warnings={warnings.filter((w) => w.entryId === id).map((w) => w.message)}
             onSave={(patch, resultChanged) => save(id, patch, resultChanged)}
             onDelete={() => {
               const e = event.entries[id];
@@ -175,23 +192,23 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
 
       {canEdit && (
         <button className="btn-secondary mt-3 w-full" onClick={addRow}>
-          ➕ {relay ? 'קבוצה' : 'מתחרה'}
+          ➕ {relay ? 'נבחרת' : 'מתחרה'}
         </button>
       )}
 
       <div className="mt-6 flex flex-wrap gap-2">
         {canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
-          <button className="btn-primary flex-1" disabled={ranking.blockingTie || ids.length === 0} onClick={finish}>
+          <button className="btn-primary flex-1" disabled={ranking.blockingTie || blocking.length > 0 || ids.length === 0} onClick={finish}>
             ✔ סיים מקצה
           </button>
         )}
         {event.status === 'submitted' && canEdit && (
-          <button className="btn-ghost" onClick={() => setEventStatus(comp.id, event.id, 'open', actor).catch(fail)}>
+          <button className="btn-ghost" onClick={() => setEventStatus(comp.id, event.id, 'open', actor, true).catch(fail)}>
             פתח מחדש להזנה
           </button>
         )}
         {isAdmin && event.status !== 'locked' && (
-          <button className="btn-secondary" disabled={ranking.blockingTie} onClick={() => setEventStatus(comp.id, event.id, 'locked', actor).catch(fail)}>
+          <button className="btn-secondary" disabled={ranking.blockingTie || blocking.length > 0} onClick={() => setEventStatus(comp.id, event.id, 'locked', actor).catch(fail)}>
             🔒 נעל
           </button>
         )}
@@ -208,13 +225,16 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
           <p className="text-slate-700">
             {comp.run60Qualifiers} הזמנים הטובים מכל מקצי המוקדמות של {categoryLabel(event)} עולים לגמר. אפשר ליצור מחדש אחרי תיקון – הרשימה מתעדכנת ולא מוכפלת.
           </p>
+          {!heatsDone && <p className="font-semibold text-amber-800">קודם צריך לסיים את מקצה המוקדמות ("סיים מקצה").</p>}
           <div className="flex flex-wrap gap-2">
-            <button className="btn-primary" onClick={() => generateFinal(false)}>
+            <button className="btn-primary" disabled={!heatsDone} onClick={() => generateFinal(false)}>
               צור רשימת גמר
             </button>
-            <button className="btn-ghost" onClick={() => generateFinal(true)}>
-              הגמר לא נערך – דרג לפי מוקדמות
-            </button>
+            {isAdmin && (
+              <button className="btn-ghost" disabled={!heatsDone} onClick={() => generateFinal(true)}>
+                הגמר לא נערך – דרג לפי מוקדמות
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -233,7 +253,7 @@ function LivePodium({ rows, measure, schoolName, relay }: { rows: RankedRow[]; m
           <li key={r.entryId} className="flex items-center gap-2 text-lg">
             <Medal place={r.unresolvedTie ? null : r.place} />
             <span className="flex-1 font-semibold">
-              {relay ? teamName(schoolName.get(r.entry.schoolId) ?? '?', r.entry.teamLabel) : r.entry.name || '—'}
+              {relay ? (schoolName.get(r.entry.schoolId) ?? '?') : r.entry.name || '—'}
               {!relay && <span className="font-normal text-slate-600"> · {schoolName.get(r.entry.schoolId) ?? '?'}</span>}
               {r.unresolvedTie && <span className="text-amber-700"> (שוויון)</span>}
             </span>
@@ -247,74 +267,78 @@ function LivePodium({ rows, measure, schoolName, relay }: { rows: RankedRow[]; m
   );
 }
 
-function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, warnings, onSave, onDelete }: {
+function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, bar, warnings, onSave, onDelete }: {
   id: string; event: CompEvent; entry: Entry | undefined; ranked: RankedRow | undefined; schools: School[];
-  disabled: boolean; showHeatLane: boolean; warnings: string[];
-  onSave: (patch: Partial<Entry>, resultChanged: boolean) => void; onDelete: () => void;
+  disabled: boolean; showHeatLane: boolean; bar: number; warnings: string[];
+  onSave: (patch: EntryPatch, resultChanged: boolean) => void; onDelete: () => void;
 }) {
   const e: Entry = entry ?? { name: '', schoolId: '', result: null, status: 'ok' };
   const relay = isRelay(event);
+  const highJump = event.discipline === 'highJump';
+  const [pickSchool, setPickSchool] = useState(false);
+  const school = schools.find((s) => s.id === e.schoolId);
   const setResult = (v: number | null) => onSave({ result: v }, true);
   const setAttempts = (a: Attempt[]) => {
-    const { result } = deriveFieldResult(a, event.attemptsCount ?? 3);
+    const { result } = deriveFieldResult(a, event.attemptsCount ?? 2);
     onSave({ attempts: a, result }, true);
   };
 
   return (
     <fieldset id={`row-${id}`} disabled={disabled} className={`card space-y-3 ${warnings.length ? 'border-amber-400' : ''} ${!entry ? 'border-dashed' : ''}`}>
       <div className="flex items-start gap-2">
-        <div className="pt-3 text-2xl">{ranked && ranked.place !== null ? <Medal place={ranked.unresolvedTie ? null : ranked.place} /> : null}</div>
+        {ranked && ranked.place !== null && <div className="pt-7 text-2xl"><Medal place={ranked.unresolvedTie ? null : ranked.place} /></div>}
         {relay ? (
-          <div className="flex-1">
-            <span className="mb-1 block text-sm text-slate-600">קבוצה</span>
-            <div className="flex flex-wrap gap-2">
-              {TEAM_LABELS.map((t) => (
-                <Chip key={t} active={e.teamLabel === t} onClick={() => onSave({ teamLabel: t }, false)}>
-                  {t}
-                </Chip>
-              ))}
-            </div>
-          </div>
+          <div className="flex-1 pt-3 text-xl font-bold">{school?.name ?? 'בחרו בית ספר'}</div>
         ) : (
-          <TextField className="flex-1" label="שם התלמיד/ה" value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim() }, false)} />
+          <>
+            <TextField className="w-20" label="חזה" inputMode="numeric" value={e.bib ?? ''} onCommit={(v) => onSave({ bib: v.trim() || undefined }, false)} />
+            <TextField className="flex-1" label="שם התלמיד/ה" value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim() }, false)} />
+          </>
         )}
-        <button type="button" className="btn-ghost px-2 text-red-700" onClick={onDelete} aria-label="מחק שורה">
+        <button type="button" className="btn-ghost mt-6 px-2 text-red-700" onClick={onDelete} aria-label="מחק שורה">
           🗑
         </button>
       </div>
 
-      <div>
-        <span className="mb-1 block text-sm text-slate-600">בית ספר</span>
-        <div className="flex flex-wrap gap-2">
-          {schools.map((s) => (
-            <Chip key={s.id} active={e.schoolId === s.id} onClick={() => onSave({ schoolId: s.id }, false)}>
-              {s.shortName || s.name}
-            </Chip>
-          ))}
-          {!schools.length && <span className="text-red-700">אין בתי ספר – המנהל צריך להוסיף במסך ההגדרות</span>}
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {school && !pickSchool ? (
+          <>
+            <span className="rounded-full bg-brand-soft px-3 py-1 font-semibold">{school.name}</span>
+            <button type="button" className="text-sm underline" onClick={() => setPickSchool(true)}>החלף בית ספר</button>
+          </>
+        ) : (
+          <>
+            <span className="w-full text-sm text-slate-600">בית ספר</span>
+            {schools.map((s) => (
+              <Chip key={s.id} active={e.schoolId === s.id} onClick={() => { setPickSchool(false); onSave({ schoolId: s.id }, false); }}>
+                {s.shortName || s.name}
+              </Chip>
+            ))}
+          </>
+        )}
+        {!schools.length && <span className="text-red-700">אין בתי ספר – המנהל צריך להוסיף במסך ההגדרות</span>}
       </div>
 
-      {relay && <TextField label="שמות הרצים (לא חובה)" value={e.name} onCommit={(v) => onSave({ name: v.trim() }, false)} />}
+      {relay && <RunnersField runners={e.runners ?? []} onCommit={(runners) => onSave({ runners, name: runners.filter(Boolean).join(', ') }, false)} />}
 
       <div className="flex flex-wrap items-end gap-3">
         {showHeatLane && (
           <>
-            <TextField className="w-20" label="מקצה" inputMode="numeric" value={e.heat ? String(e.heat) : ''} onCommit={(v) => onSave({ heat: v ? Number(v) || undefined : undefined }, false)} />
+            {!relay && <TextField className="w-20" label="מקצה" inputMode="numeric" value={e.heat ? String(e.heat) : ''} onCommit={(v) => onSave({ heat: v ? Number(v) || undefined : undefined }, false)} />}
             <TextField className="w-20" label="מסלול" inputMode="numeric" value={e.lane ? String(e.lane) : ''} onCommit={(v) => onSave({ lane: v ? Number(v) || undefined : undefined }, false)} />
           </>
         )}
-        <div className="min-w-40 flex-1">
-          {isFieldWithAttempts(event) ? (
-            <AttemptsField attempts={e.attempts ?? []} count={event.attemptsCount ?? 3} onCommit={setAttempts} />
-          ) : event.measure === 'height' ? (
-            <HeightField value={e.result} onCommit={setResult} />
-          ) : usesMinutes(event) ? (
-            <TimeMinSecField value={e.result} onCommit={setResult} />
-          ) : (
-            <Time60Field value={e.result} onCommit={setResult} />
-          )}
-        </div>
+        {!highJump && (
+          <div className="min-w-40 flex-1">
+            {isFieldWithAttempts(event) ? (
+              <AttemptsField attempts={e.attempts ?? []} count={event.attemptsCount ?? 2} onCommit={setAttempts} />
+            ) : usesMinutes(event) ? (
+              <TimeMinSecField value={e.result} onCommit={setResult} />
+            ) : (
+              <Time60Field value={e.result} onCommit={setResult} />
+            )}
+          </div>
+        )}
         <label className="block">
           <span className="mb-1 block text-sm text-slate-600">סטטוס</span>
           <select className="field w-36" value={e.status} onChange={(ev) => onSave({ status: ev.target.value as EntryStatus }, true)}>
@@ -327,12 +351,14 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, w
         </label>
       </div>
 
-      {isFieldWithAttempts(event) && ranked?.result != null && (
+      {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה או שם כדי לסמן קפיצות</div>)}
+
+      {(isFieldWithAttempts(event) || highJump) && ranked?.result != null && (
         <div className="text-slate-700">
           תוצאה: <b dir="ltr">{formatResult(event.measure, ranked.result)}</b>
         </div>
       )}
-      {ranked?.status === 'NM' && e.status === 'ok' && <div className="text-amber-800">3 פסילות – ללא תוצאה</div>}
+      {ranked?.status === 'NM' && e.status === 'ok' && <div className="text-amber-800">ללא תוצאה (כל הניסיונות נכשלו)</div>}
       {warnings.map((w, i) => (
         <div key={i} className="text-sm font-semibold text-amber-800">
           ⚠️ {w}
@@ -368,7 +394,7 @@ function TiebreakDialog({ rows, schoolName, onSave, onClose }: {
               <li key={id} className="flex items-center gap-2 rounded-lg border-2 border-slate-200 p-2">
                 <span className="w-8 text-center text-xl font-bold">{(firstPlace ?? 1) + i}</span>
                 <span className="flex-1">
-                  {r.entry.name || r.entry.teamLabel} · {schoolName.get(r.entry.schoolId) ?? '?'}
+                  {r.entry.bib && `#${r.entry.bib} `}{r.entry.name} · {schoolName.get(r.entry.schoolId) ?? '?'}
                 </span>
                 <button className="btn-ghost px-3" disabled={i === 0} onClick={() => move(i, -1)} aria-label="הזז למעלה">
                   ▲

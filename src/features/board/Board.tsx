@@ -58,6 +58,7 @@ export default function Board() {
       <p className="mb-3 text-slate-600">
         {data.scoredEventsDone} מתוך {data.scoredEventsTotal} מקצים הסתיימו
       </p>
+      {data.morale && <p className="card mb-3 text-lg font-bold">🎉 גביע המורל: {data.morale}</p>}
       <div className="mb-4 flex gap-2" role="tablist">
         {([['schools', 'לפי בית ספר'], ['events', 'לפי מקצה'], ['filter', 'חיפוש וסינון']] as [Tab, string][]).map(([t, l]) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 rounded-lg border-2 px-2 py-2 font-bold ${tab === t ? 'border-brand bg-brand text-white' : 'border-slate-300'}`}>
@@ -110,7 +111,7 @@ function EventCard({ e, highlight }: { e: PublicEvent; highlight?: string }) {
           {e.rows.map((r, i) => (
             <tr key={i} className={`border-t ${highlight && (r.name + r.school).includes(highlight) ? 'bg-yellow-100' : ''}`}>
               <td className="w-10 py-1 text-center">{e.scored === false ? (r.place ?? '–') : medal(r.place)}</td>
-              <td>{r.name || r.school}</td>
+              <td>{r.bib && <span className="text-sm text-slate-500">#{r.bib} </span>}{r.name || r.school}</td>
               <td className="text-sm text-slate-600">{r.name ? r.school : ''}</td>
               <td dir="ltr" className="text-left font-mono">{r.status === 'ok' ? r.result : STATUS_LABEL[r.status]}</td>
             </tr>
@@ -134,7 +135,7 @@ function FilterTab({ data }: { data: PublicPayload }) {
   const [q, setQ] = useState('');
   const list = useMemo(() => data.events
     .filter((e) => (!disc || e.discipline === disc) && (!grade || e.grade === grade) && (!gender || e.gender === gender))
-    .map((e) => ({ ...e, rows: e.rows.filter((r) => (!school || r.schoolId === school) && (!q || (r.name + ' ' + r.school).includes(q.trim()))) }))
+    .map((e) => ({ ...e, rows: e.rows.filter((r) => (!school || r.schoolId === school) && (!q || (r.name + ' ' + r.school).includes(q.trim()) || r.bib === q.trim())) }))
     .filter((e) => e.rows.length), [data.events, disc, grade, gender, school, q]);
   return (
     <div>
@@ -155,7 +156,7 @@ function FilterTab({ data }: { data: PublicPayload }) {
           <option value="">כל בתי הספר</option>
           {data.schools.map((s) => <option key={s.schoolId} value={s.schoolId}>{s.name}</option>)}
         </select>
-        <input className="field col-span-2 sm:col-span-1" placeholder="חיפוש שם" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="field col-span-2 sm:col-span-1" placeholder="שם או מספר חזה" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {list.length ? <div className="grid gap-3 sm:grid-cols-2">{list.map((e) => <EventCard key={e.eventId} e={e} highlight={q.trim()} />)}</div> : <p>אין תוצאות לסינון הזה.</p>}
     </div>
@@ -172,6 +173,7 @@ function TvMode({ data }: { data: PublicPayload }) {
   return (
     <div className="min-h-dvh bg-brand p-8 text-white">
       <h1 className="mb-6 text-5xl font-bold">🏆 {data.compName}</h1>
+      {data.morale && <p className="mb-4 text-3xl font-bold">🎉 גביע המורל: {data.morale}</p>}
       {page === 0 || !recent.length ? (
         <ol className="space-y-3 text-4xl">
           {data.schools.slice(0, 10).map((s) => (

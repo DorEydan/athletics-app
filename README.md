@@ -11,34 +11,47 @@ npm run emulators        # חלון 1: Firestore + Auth מקומיים (דורש
 npm run dev              # חלון 2: http://127.0.0.1:5173
 ```
 
-`.env.local` עם `VITE_USE_EMULATORS=true` (ברירת המחדל ב-`.env.example`). כניסת מנהל במצב הזה היא בלחיצה, בלי Google.
-נתוני דוגמה: צור תחרות ב-`/admin/manage`, הוסף בתי ספר ב-`/admin/setup`, ואז `node scripts/seed-demo.mjs`.
+`.env.local` עם `VITE_USE_EMULATORS=true` (ברירת המחדל ב-`.env.example`).
+חשבון מנהל מקומי: `node scripts/emulator-owner.mjs` (סיסמת הבדיקה כתובה בקובץ).
+נתוני דוגמה: צרו תחרות ב-`/admin/manage` (15 בתי הספר נוספים לבד), ואז `node scripts/seed-demo.mjs`.
+
+## מי יכול מה
+
+| | כניסה | מותר |
+|---|---|---|
+| צוות שטח | שם + הקוד לשטח (ברירת מחדל `eilat`), בלי חשבון | להזין ולעדכן תוצאות, לסיים ולפתוח מקצה, ליצור גמר 60 מ' |
+| מנהל | סיסמה בלבד ב-`/admin` | הכול: הגדרות, קוד, בתי ספר, נעילה, פרסום, ייצוא, יומן, מחיקה |
+| הורים וקהל | בלי כניסה, `/board` | צפייה בלבד |
 
 ## בדיקות
 
 ```powershell
-npm test                 # לוגיקת דירוג/ניקוד/פענוח (83 בדיקות)
-npm run test:rules       # חוקי האבטחה מול Emulator (23 בדיקות)
+npm test                 # לוגיקת דירוג/ניקוד/פענוח
+npm run test:rules       # חוקי האבטחה מול Emulator
 npm run build            # בדיקת טיפוסים + בנייה
 ```
 
 ## העלאה לאוויר (פעם אחת)
 
-1. ב-[Firebase Console](https://console.firebase.google.com): פרויקט חדש → Authentication: להפעיל **Anonymous** ו-**Google** → Firestore: **Standard**, מיקום **me-west1 (Tel Aviv)** → Project settings → Add Web App, להעתיק את ה-config.
-2. למלא `.env.local`: `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_PROJECT_ID`, `VITE_FB_APP_ID`, `VITE_ADMIN_EMAILS` (מיילים של המנהלים), ו-`VITE_USE_EMULATORS=false`.
-3. `.firebaserc`: להחליף את `demo-athletics` במזהה הפרויקט.
-4. ```powershell
+1. ב-[Firebase Console](https://console.firebase.google.com): פרויקט חדש → Authentication: להפעיל **Anonymous** ו-**Email/Password** → Firestore: **Standard**, מיקום **me-west1 (Tel Aviv)** → Project settings → Add Web App, להעתיק את ה-config.
+2. Authentication → Users → **Add user** פעמיים: `owner@athletics.local` ו-`owner2@athletics.local` (רזרבי), עם סיסמה שרק אתם יודעים (לפחות 6 תווים). להעתיק את ה-**User UID** של כל אחד.
+3. למלא `.env.local`: `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_PROJECT_ID`, `VITE_FB_APP_ID`, ו-`VITE_USE_EMULATORS=false`.
+4. `.firebaserc`: להחליף את `demo-athletics` במזהה הפרויקט.
+5. להריץ (עם שני ה-UID מסעיף 2):
+   ```powershell
    npx firebase login
-   node scripts/set-admins.mjs
+   node scripts/set-owners.mjs <UID> <UID-רזרבי>
    npm run deploy
    ```
-5. הכתובת: `https://<project-id>.web.app`. נכנסים ל-`/admin`, יוצרים תחרות, מוסיפים בתי ספר, מדפיסים QR.
+6. הכתובת: `https://<project-id>.web.app`. ב-`/admin` מקלידים את הסיסמה, יוצרים תחרות (הקוד לשטח נקבע ל-`eilat`), ומדפיסים QR מהמסך "משגיחים".
+
+החלפת סיסמת מנהל: Authentication → Users בקונסולה.
 
 אין צורך בשרת אצלך ואין port forwarding: הכול רץ ב-Firebase (חינם, תוכנית Spark).
 
 ## מבנה
 
-- `src/domain` – לוגיקה טהורה (פענוח קלט, דירוג, ניקוד, עלייה לגמר) + `tests/domain`
+- `src/domain` – לוגיקה טהורה (פענוח קלט, דירוג, קפיצה לגובה, ניקוד, עלייה לגמר, רשימות זינוק, יומן) + `tests/domain`
 - `src/data/schedule.seed.ts` – 37 המקצים מלוח הזמנים
 - `src/firebase` – חיבור, הרשאות, כתיבה ברמת שדה, outbox לזיהוי כתיבות שנדחו
 - `src/features` – join / judge / admin / board
