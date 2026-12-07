@@ -3,10 +3,11 @@
  * Several phones write the same event in parallel; each write touches only its runner's result.
  */
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { eventTitle, usesMinutes } from '../../data/disciplines';
 import { formatResult, STATUS_LABEL } from '../../domain/format';
 import { parseSprintTime, parseTimeParts } from '../../domain/parse';
-import type { CompEvent, Entry } from '../../domain/types';
+import type { CompEvent, Entry, Station } from '../../domain/types';
 import { setEventStatus, useEvents, writeEntry } from '../../firebase/db';
 import { ErrorBox, Loading, Page } from '../../components/ui';
 import { useJudgeCtx } from './JudgePages';
@@ -35,7 +36,9 @@ const isOpen = (r: Run) => r.entry.result === null && r.entry.status === 'ok' &&
 
 export function LanePage() {
   const { comp, schools, actor } = useJudgeCtx();
-  const events = useEvents(comp.id, 'track');
+  const [sp] = useSearchParams();
+  const station: Station = sp.get('s') === 'relay' ? 'relay' : 'run60';
+  const events = useEvents(comp.id, station);
   const [lane, setLane] = useState(() => Number(localStorage.getItem(KEY)) || 0);
   const [picked, setPicked] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -58,7 +61,7 @@ export function LanePage() {
   };
 
   return (
-    <Page title="המסלול שלי" back="/judge?s=track">
+    <Page title="המסלול שלי" back={`/judge?s=${station}`}>
       <div className="mb-3 grid grid-cols-8 gap-1">
         {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
           <button key={n} className={`rounded-lg border-2 py-2 text-xl font-bold ${lane === n ? 'border-brand bg-brand text-white' : 'border-slate-300'}`} onClick={() => chooseLane(n)}>

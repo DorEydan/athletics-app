@@ -11,13 +11,20 @@ export const DISCIPLINES: Record<Discipline, { label: string; measure: Measure; 
 };
 
 export const STATIONS: Record<Station, string> = {
-  track: 'מסלול ריצה',
+  run60: "ריצת 60 מ'",
+  run350: "ריצת 350 מ'",
+  relay: 'שליחים',
   longJump: 'קפיצה למרחק',
   highJump: 'קפיצה לגובה',
   shot: 'הדיפה',
 };
 
-export const STATION_ORDER: Station[] = ['track', 'longJump', 'highJump', 'shot'];
+export const STATION_ORDER: Station[] = ['run60', 'run350', 'relay', 'longJump', 'highJump', 'shot'];
+
+/** Running stations: rows have heats/lanes, results are times. */
+export const TRACK_STATIONS: Station[] = ['run60', 'run350', 'relay'];
+/** Stations whose runners keep to a lane, so a timer can follow one lane. */
+export const LANE_STATIONS: Station[] = ['run60', 'relay'];
 
 export const GRADE_LABEL: Record<Grade, string> = { 4: "ד'", 5: "ה'", 6: "ו'" };
 export const GENDER_LABEL: Record<Gender, string> = { boys: 'בנים', girls: 'בנות', mixed: 'מעורב' };

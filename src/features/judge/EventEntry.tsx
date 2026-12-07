@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { categoryLabel, eventTitle, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
+import { categoryLabel, eventTitle, TRACK_STATIONS, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
 import { formatResult, STATUS_LABEL } from '../../domain/format';
 import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank';
 import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
@@ -110,7 +110,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
     applyFinalPlan(comp.id, finalEvent.id, plan, actor, copyHeatTimes).catch(fail);
   };
 
-  const isTrack = event.station === 'track';
+  const isTrack = TRACK_STATIONS.includes(event.station);
   const relay = isRelay(event);
 
   return (

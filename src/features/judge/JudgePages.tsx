@@ -1,6 +1,6 @@
 import { Link, Navigate, Outlet, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { useMemo } from 'react';
-import { eventTitle, STATION_ORDER, STATIONS } from '../../data/disciplines';
+import { eventTitle, LANE_STATIONS, STATION_ORDER, STATIONS } from '../../data/disciplines';
 import type { Competition, School, Station } from '../../domain/types';
 import { useUser } from '../../firebase/auth';
 import { paths, useCompetition, useDocData, useEvents, useSchools, type Actor } from '../../firebase/db';
@@ -90,9 +90,9 @@ function StationEvents({ station }: { station: Station }) {
   return (
     <Page title={STATIONS[station]} back="/judge">
       {events.error && <NoAccess />}
-      {station === 'track' && (
-        <Link to="/judge/lane" className="btn-primary mb-3 min-h-14 w-full text-xl">
-          ⏱ המסלול שלי (מדידת זמן לרץ אחד)
+      {LANE_STATIONS.includes(station) && (
+        <Link to={`/judge/lane?s=${station}`} className="btn-primary mb-3 min-h-14 w-full text-xl">
+          ⏱ המסלול שלי (מודדים מסלול אחד)
         </Link>
       )}
       {events.loading && <Loading />}

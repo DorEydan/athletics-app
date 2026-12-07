@@ -12,7 +12,7 @@ const e = (name: string, schoolId: string, result: number | null, extra: Partial
 function ev(partial: Partial<CompEvent> & { entries: Record<string, Entry> }): CompEvent {
   return {
     id: 'x', discipline: 'run60', grade: 4, gender: 'boys', round: 'final', scored: true, measure: 'time',
-    scheduledAt: '10:30', station: 'track', status: 'submitted', order: 0, ...partial,
+    scheduledAt: '10:30', station: 'run60', status: 'submitted', order: 0, ...partial,
   };
 }
 
