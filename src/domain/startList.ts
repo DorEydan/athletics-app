@@ -1,6 +1,8 @@
 /** Start lists pasted from Excel by HQ: bib, name, school, heat, lane (relay: school, lane). */
 import type { Entry, School } from './types';
 
+export const MAX_LANE = 8;
+
 export interface StartListResult {
   rows: Entry[];
   errors: string[];
@@ -21,6 +23,7 @@ export function parseStartList(text: string, schools: School[], relay: boolean, 
   }
   const takenBibs = new Set(existing.map((e) => e.bib).filter(Boolean));
   const takenSchools = new Set(existing.map((e) => e.schoolId));
+  const takenLanes = new Set(existing.filter((e) => e.lane).map((e) => `${e.heat ?? 0}/${e.lane}`));
   const rows: Entry[] = [];
   const errors: string[] = [];
 
@@ -36,6 +39,8 @@ export function parseStartList(text: string, schools: School[], relay: boolean, 
     const heat = positiveInt(heatText);
     const lane = positiveInt(laneText);
     if (heat === null || lane === null) return fail('מקצה ומסלול צריכים להיות מספרים');
+    if (lane && lane > MAX_LANE) return fail(`מסלול ${lane}: יש מסלולים 1–${MAX_LANE}`);
+    if (lane && takenLanes.has(`${heat ?? 0}/${lane}`)) return fail(`מסלול ${lane} במקצה הזה כבר תפוס`);
     if (!relay) {
       if (!name) return fail('חסר שם');
       if (bib && takenBibs.has(bib)) return fail(`מספר חזה ${bib} כבר רשום במקצה`);
@@ -44,6 +49,7 @@ export function parseStartList(text: string, schools: School[], relay: boolean, 
       if (takenSchools.has(schoolId)) return fail(`"${school}" כבר רשום`);
       takenSchools.add(schoolId);
     }
+    if (lane) takenLanes.add(`${heat ?? 0}/${lane}`);
     rows.push({
       name, schoolId, result: null, status: 'ok',
       ...(bib ? { bib } : {}),

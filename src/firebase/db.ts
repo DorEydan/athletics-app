@@ -101,6 +101,12 @@ export function useSchools(compId: string | null): SnapState<School[]> {
   );
 }
 
+/** A write that arrives after a row was deleted leaves a partial row: fill the missing fields. */
+function withFullEntries(ev: CompEvent): CompEvent {
+  const entries = Object.fromEntries(Object.entries(ev.entries).map(([id, e]) => [id, { ...e, name: e.name ?? '', schoolId: e.schoolId ?? '', result: e.result ?? null, status: e.status ?? 'ok' }]));
+  return { ...ev, entries };
+}
+
 /** Judges pass their station so each phone reads only its own events. */
 export function useEvents(compId: string | null, station?: Station | null): SnapState<CompEvent[]> {
   return useSnap<CompEvent[]>(
@@ -112,7 +118,7 @@ export function useEvents(compId: string | null, station?: Station | null): Snap
               : collection(getDb(), paths.events(compId)),
             { includeMetadataChanges: true },
             (s) => {
-              const data = s.docs.map((d) => ({ entries: {}, ...d.data(), id: d.id }) as CompEvent).sort((a, b) => a.order - b.order);
+              const data = s.docs.map((d) => withFullEntries({ entries: {}, ...d.data(), id: d.id } as CompEvent)).sort((a, b) => a.order - b.order);
               if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) reconcileOutbox(data);
               set({ data, loading: false, ...meta(s.metadata), error: null });
             },
@@ -200,11 +206,17 @@ export function setEventStatus(compId: string, eventId: string, status: CompEven
 
 /** Replace generated final entries (see domain/qualify.ts planFinalEntries). */
 export function applyFinalPlan(
-  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[] }, actor: Actor, submit: boolean,
+  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[]; keep: string[] }, actor: Actor, submit: boolean,
 ): Promise<void> {
   const db = getDb();
   const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  for (const [id, e] of Object.entries(plan.set)) upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  for (const [id, e] of Object.entries(plan.set)) {
+    if (!submit && plan.keep.includes(id)) {
+      // already in the final: refresh who they are, never their result or status
+      const { result: _r, status: _s, ...identity } = e;
+      for (const [k, v] of Object.entries(identity)) upd[`entries.${id}.${k}`] = v;
+    } else upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  }
   // Rules let a judge remove at most one entry per write: first removal here, the rest one by one.
   const [firstRemove, ...moreRemoves] = plan.remove;
   if (firstRemove) upd[`entries.${firstRemove}`] = deleteField();

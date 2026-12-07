@@ -36,21 +36,28 @@ export function planFinalEntries(
   final: CompEvent,
   qualifiers: Qualifier[],
   copyHeatTimes: boolean,
-): { set: Record<string, Entry>; remove: string[]; hasExistingResults: boolean } {
+): { set: Record<string, Entry>; remove: string[]; keep: string[]; hasExistingResults: boolean } {
   const set: Record<string, Entry> = {};
   const keepIds = new Set<string>();
-  let nextLane: number;
+  // lanes held by rows that stay in the final
+  const staying = new Set(qualifiers.map((q) => finalEntryId(q.sourceEntryId)));
+  const used = new Set(Object.entries(final.entries).filter(([id, e]) => !e.generated || staying.has(id)).map(([, e]) => e.lane));
+  const freeLane = () => {
+    let n = 1;
+    while (used.has(n)) n += 1;
+    used.add(n);
+    return n;
+  };
   for (const q of qualifiers) {
     const id = finalEntryId(q.sourceEntryId);
     keepIds.add(id);
     const existing = final.entries[id];
-    nextLane = Object.keys(set).length + 1;
     set[id] = {
       name: q.entry.name,
       schoolId: q.entry.schoolId,
       ...(q.entry.bib ? { bib: q.entry.bib } : {}),
       // lanes follow qualifying order until HQ changes them
-      lane: existing?.lane ?? nextLane,
+      lane: existing?.lane ?? freeLane(),
       result: copyHeatTimes ? q.time : (existing?.result ?? null),
       status: copyHeatTimes ? 'ok' : (existing?.status ?? 'ok'),
       generated: true,
@@ -62,5 +69,6 @@ export function planFinalEntries(
     .filter(([id, e]) => e.generated && !keepIds.has(id))
     .map(([id]) => id);
   const hasExistingResults = Object.values(final.entries).some((e) => e.result !== null);
-  return { set, remove, hasExistingResults };
+  const keep = Object.keys(set).filter((id) => final.entries[id]);
+  return { set, remove, keep, hasExistingResults };
 }

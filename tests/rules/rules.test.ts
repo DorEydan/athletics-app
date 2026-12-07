@@ -91,6 +91,7 @@ describe('joining', () => {
     await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { admin: true })));
     await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { name: '   ' })));
     await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { joinedAt: 'yesterday' })));
+    await assertFails(setDoc(doc(judge('new'), 'judges/new'), join(CODE, C, { name: 'המנהל הראשי' })));
   });
   it('judge cannot read the secret', async () => {
     await assertFails(getDoc(doc(judge(), 'config/secrets')));
@@ -182,6 +183,8 @@ describe('audit', () => {
     await assertSucceeds(addDoc(col, { by: 'j1', byName: 'משגיח', at: serverTimestamp(), action: 'update' }));
     await assertFails(addDoc(col, { by: 'other', byName: 'משגיח', at: serverTimestamp(), action: 'update' }));
     await assertFails(addDoc(col, { by: 'j1', byName: 'מנהל', at: serverTimestamp(), action: 'update' }));
+    await assertFails(addDoc(col, { by: 'j1', byName: 'משגיח', at: serverTimestamp(), action: 'admin:code' }));
+    await assertFails(addDoc(col, { by: 'j1', byName: 'משגיח', at: serverTimestamp(), action: 'status:locked' }));
     await assertFails(getDoc(doc(judge(), `competitions/${C}/audit/a`)));
   });
   it('admin can delete audit (privacy cleanup)', async () => {

@@ -73,6 +73,19 @@ describe('final of 60m', () => {
   });
 });
 
+describe('regenerating a final', () => {
+  it('keeps lanes of those who stay and gives a newcomer a free one', () => {
+    const events = buildSeedEvents();
+    const heats = events.find((e) => e.id === 'run60-heats-4-boys')!;
+    const final = events.find((e) => e.id === 'run60-final-4-boys')!;
+    const run = (t: number): Entry => ({ name: `R${t}`, schoolId: 's1', result: t, status: 'ok' });
+    heats.entries = { a: run(900), b: run(910) };
+    final.entries = { f_b: { ...run(0), result: 905, lane: 1, generated: true }, f_z: { ...run(0), lane: 2, generated: true } };
+    const plan = planFinalEntries(final, selectQualifiers([heats], 4).qualifiers, false);
+    expect([plan.set.f_a.lane, plan.set.f_b.lane, plan.keep, plan.remove]).toEqual([2, 1, ['f_b'], ['f_z']]);
+  });
+});
+
 describe('start lists', () => {
   const schools: School[] = [{ id: 's1', name: 'אלמוג', order: 0 }, { id: 's2', name: 'חב"ד', order: 1 }];
   it('parses Excel tabs with a header, matches schools without quotes', () => {
@@ -87,6 +100,11 @@ describe('start lists', () => {
     const r = parseStartList('1,א,לא קיים\n2,ב,אלמוג,1,x\n3,ג,אלמוג', schools, false, [{ name: 'x', bib: '3', schoolId: 's1', result: null, status: 'ok' }]);
     expect(r.rows).toEqual([]);
     expect(r.errors).toHaveLength(3);
+  });
+  it('rejects a taken lane and a lane that does not exist', () => {
+    const r = parseStartList('1,א,אלמוג,1,2\n2,ב,אלמוג,1,2\n3,ג,אלמוג,1,9\n4,ד,אלמוג,2,2', schools, false, []);
+    expect(r.rows.map((x) => x.bib)).toEqual(['1', '4']);
+    expect(r.errors).toHaveLength(2);
   });
   it('relay: school and lane, one per school', () => {
     const r = parseStartList('אלמוג,1\nאלמוג,2', schools, true, []);

@@ -81,7 +81,7 @@ export function LanePage() {
               </option>
             ))}
           </select>
-          {saved && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נשמר: {saved}</div>}
+          {saved && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
           <TimeCard
             key={run.key}
             run={run}

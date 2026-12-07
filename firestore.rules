@@ -41,6 +41,8 @@ service cloud.firestore {
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 40
         && request.resource.data.name.matches('.*[^ ].*')
+        // "מנהל" is how the owner appears in the log
+        && !request.resource.data.name.matches('.*מנהל.*')
         && (!('joinedAt' in request.resource.data) || request.resource.data.joinedAt == request.time)
         && request.resource.data.blocked == false
         && request.resource.data.code == get(secretsPath()).data.judgeCode
@@ -96,7 +98,9 @@ service cloud.firestore {
       match /audit/{a} {
         allow read, delete: if isAdmin();
         allow create: if (isAdmin()
-              || (isJudge(c) && request.resource.data.byName == get(judgePath()).data.name))
+              || (isJudge(c)
+                  && request.resource.data.byName == get(judgePath()).data.name
+                  && request.resource.data.action in ['create', 'update', 'delete', 'generateFinal', 'status:open', 'status:submitted']))
           && request.resource.data.by == request.auth.uid
           && request.resource.data.at == request.time;
       }

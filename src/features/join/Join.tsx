@@ -20,6 +20,7 @@ export default function Join() {
   const join = async () => {
     setError(null);
     if (!name.trim()) return setError('נא להזין שם');
+    if (name.includes('מנהל')) return setError('כתבו את השם הפרטי שלכם (בלי המילה "מנהל")');
     if (!code.trim()) return setError('נא להזין קוד');
     setBusy(true);
     try {
