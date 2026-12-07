@@ -53,7 +53,8 @@ describe('city rules in the schedule', () => {
   const events = buildSeedEvents();
   it('2 attempts, school limits, height step, shot weight', () => {
     expect(events.filter((e) => e.discipline === 'longJump' || e.discipline === 'shotPut').every((e) => e.attemptsCount === 2)).toBe(true);
-    expect(events.filter((e) => e.discipline !== 'relay6x60').every((e) => e.maxPerSchool === undefined)).toBe(true);
+    expect(events.filter((e) => e.discipline === 'run350').every((e) => e.maxPerSchool === 1)).toBe(true);
+    expect(events.filter((e) => e.discipline !== 'relay6x60' && e.discipline !== 'run350').every((e) => e.maxPerSchool === undefined)).toBe(true);
     expect(events.find((e) => e.id === 'relay6x60')!.maxPerSchool).toBe(1);
     expect(events.filter((e) => e.discipline === 'highJump').every((e) => e.heightStepCm === 5)).toBe(true);
     expect(shotWeightKg({ discipline: 'shotPut', grade: 6, gender: 'boys' })).toBe(2);
