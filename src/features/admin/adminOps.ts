@@ -3,6 +3,7 @@ import {
   type DocumentReference,
 } from 'firebase/firestore';
 import { buildSeedEvents } from '../../data/schedule.seed';
+import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
 import type { CompEvent, Competition, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
 import { newId, newJoinCode, paths } from '../../firebase/db';
@@ -17,7 +18,7 @@ export const DEFAULT_COMP: Omit<Competition, 'id' | 'name' | 'date'> = {
   publicLive: true,
 };
 
-/** Create a competition with all 37 events from the schedule. Becomes active with a fresh judge code. */
+/** Create a competition with all 37 events from the schedule and the default schools. Becomes active with a fresh judge code. */
 export async function createCompetition(name: string, date: string, makeActive: boolean): Promise<string> {
   const db = getDb();
   const compId = `${date || 'comp'}-${newId(6)}`;
@@ -27,6 +28,7 @@ export async function createCompetition(name: string, date: string, makeActive: 
     const { id, ...data } = ev;
     batch.set(doc(db, paths.event(compId, id)), data);
   }
+  DEFAULT_SCHOOLS.forEach((name, order) => batch.set(doc(collection(db, paths.schools(compId))), { name, order }));
   await batch.commit();
   if (makeActive) await activateCompetition(compId);
   return compId;
