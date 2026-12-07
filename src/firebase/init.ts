@@ -14,10 +14,11 @@ export const firebaseConfig = {
   appId: env.VITE_FB_APP_ID || undefined,
 };
 
-export const ADMIN_EMAILS: string[] = (env.VITE_ADMIN_EMAILS ?? '')
-  .split(',')
-  .map((s: string) => s.trim().toLowerCase())
-  .filter(Boolean);
+/** Internal sign-in addresses of the owner (primary, backup). Never shown to anyone. */
+export const OWNER_LOGINS: [string, string] = [
+  (env.VITE_OWNER_LOGIN || 'owner@athletics.local').toLowerCase(),
+  (env.VITE_OWNER_BACKUP_LOGIN || 'owner2@athletics.local').toLowerCase(),
+];
 
 let app: FirebaseApp | undefined;
 let db: Firestore | undefined;

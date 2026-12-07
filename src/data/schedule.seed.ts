@@ -1,4 +1,5 @@
 import type { CompEvent, Discipline, Gender, Grade, Round, Station } from '../domain/types';
+import { HJ_STEP_CM } from '../domain/highJump';
 import { DISCIPLINES } from './disciplines';
 
 /**
@@ -79,7 +80,11 @@ export function buildSeedEvents(): CompEvent[] {
     };
     if (round === 'heats') ev.qualifiesTo = eventId(discipline, 'final', grade, gender);
     if (startHeightCm) ev.startHeightCm = startHeightCm;
-    if (discipline === 'longJump' || discipline === 'shotPut') ev.attemptsCount = 3;
+    if (discipline === 'highJump') ev.heightStepCm = HJ_STEP_CM;
+    if (discipline === 'longJump' || discipline === 'shotPut') ev.attemptsCount = 2;
+    // city rules: up to 2 per school in 350m, one relay team per school
+    if (discipline === 'run350') ev.maxPerSchool = 2;
+    if (discipline === 'relay6x60') ev.maxPerSchool = 1;
     return ev;
   });
 }

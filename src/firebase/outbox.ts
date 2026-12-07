@@ -57,8 +57,8 @@ export function recordEdit(item: Omit<OutboxItem, 'key' | 'ts'>) {
 
 function getField(ev: CompEvent, entryId: string, field: string): unknown {
   if (field === '__deleted') return ev.entries[entryId] ? 'present' : undefined;
-  const e = ev.entries[entryId] as unknown as Record<string, unknown> | undefined;
-  return e?.[field];
+  // dotted fields ("hj.105") point inside a map
+  return field.split('.').reduce<unknown>((v, part) => (v as Record<string, unknown> | undefined)?.[part], ev.entries[entryId]);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

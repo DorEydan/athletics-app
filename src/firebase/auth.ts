@@ -1,9 +1,9 @@
 import {
-  connectAuthEmulator, getAuth, GoogleAuthProvider, onAuthStateChanged, signInAnonymously, signInWithPopup, signOut,
+  connectAuthEmulator, getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut,
   type Auth, type User,
 } from 'firebase/auth';
 import { useEffect, useState } from 'react';
-import { ADMIN_EMAILS, emulatorHost, getFbApp, USE_EMULATORS } from './init';
+import { emulatorHost, OWNER_LOGINS, getFbApp, USE_EMULATORS } from './init';
 
 let auth: Auth | undefined;
 
@@ -15,11 +15,12 @@ export function getFbAuth(): Auth {
   return auth;
 }
 
+/** UI check only: the security rules pin the owner's uid. */
 export function isAdminUser(u: User | null | undefined): boolean {
-  return !!u && !u.isAnonymous && u.emailVerified && ADMIN_EMAILS.includes((u.email ?? '').toLowerCase());
+  return !!u && !u.isAnonymous && OWNER_LOGINS.includes((u.email ?? '').toLowerCase());
 }
 
-/** Reuses the current user; never replaces an admin's Google session with an anonymous one. */
+/** Reuses the current user; never replaces the owner's session with an anonymous one. */
 export async function ensureAnonymous(): Promise<User> {
   const a = getFbAuth();
   await a.authStateReady();
@@ -27,11 +28,9 @@ export async function ensureAnonymous(): Promise<User> {
   return (await signInAnonymously(a)).user;
 }
 
-export async function signInAdmin(): Promise<User> {
-  const a = getFbAuth();
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  return (await signInWithPopup(a, provider)).user;
+/** The owner types a password only; the account's internal address is fixed. */
+export async function signInOwner(password: string, backup: boolean): Promise<User> {
+  return (await signInWithEmailAndPassword(getFbAuth(), OWNER_LOGINS[backup ? 1 : 0], password)).user;
 }
 
 export async function logOut(): Promise<void> {

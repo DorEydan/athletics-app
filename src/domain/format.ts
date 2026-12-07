@@ -32,17 +32,9 @@ export function initialName(name: string): string {
   return `${parts[0]} ${parts[parts.length - 1][0]}.`;
 }
 
-export function teamName(schoolName: string, teamLabel?: string): string {
-  return teamLabel ? `${schoolName} – קבוצה ${teamLabel}` : schoolName;
-}
-
-/** Name shown publicly, by privacy mode. Relay teams fall back to school + team. */
-export function displayName(entry: Pick<Entry, 'name' | 'teamLabel'>, mode: PublicNames, schoolName: string, isRelay: boolean): string {
-  if (isRelay) {
-    const team = teamName(schoolName, entry.teamLabel);
-    if (mode === 'full' && entry.name.trim()) return `${team} (${entry.name.trim()})`;
-    return team;
-  }
+/** Relay rows are shown by school; runner names only in full-names mode. */
+export function displayName(entry: Pick<Entry, 'name'>, mode: PublicNames, schoolName: string, isRelay: boolean): string {
+  if (isRelay) return mode === 'full' && entry.name.trim() ? `${schoolName} (${entry.name.trim()})` : schoolName;
   if (mode === 'none') return '';
   return mode === 'full' ? entry.name.trim() : initialName(entry.name);
 }

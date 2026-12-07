@@ -55,11 +55,10 @@ describe('format', () => {
     expect(initialName('דנה בת שבע לוי')).toBe('דנה ל.');
     expect(initialName('דנה')).toBe('דנה');
   });
-  it('display names by mode and relay fallback', () => {
+  it('display names by mode; relay shows the school', () => {
     expect(displayName({ name: 'דנה כהן' }, 'full', 'אורנים', false)).toBe('דנה כהן');
     expect(displayName({ name: 'דנה כהן' }, 'initial', 'אורנים', false)).toBe('דנה כ.');
     expect(displayName({ name: 'דנה כהן' }, 'none', 'אורנים', false)).toBe('');
-    expect(displayName({ name: '', teamLabel: 'א' }, 'full', 'אורנים', true)).toBe('אורנים – קבוצה א');
     expect(displayName({ name: '' }, 'full', 'אורנים', true)).toBe('אורנים');
   });
 });

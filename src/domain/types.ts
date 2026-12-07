@@ -1,3 +1,5 @@
+import type { HjCard } from './highJump';
+
 export type Discipline = 'run60' | 'run350' | 'longJump' | 'highJump' | 'shotPut' | 'relay6x60';
 export type Measure = 'time' | 'distance' | 'height';
 export type Gender = 'boys' | 'girls' | 'mixed';
@@ -14,8 +16,11 @@ export type Attempt = number | 'X' | null;
 export interface Entry {
   name: string;
   schoolId: string;
-  teamLabel?: string;
   bib?: string;
+  /** Relay only: 6 runner names, indexes 0–2 girls, 3–5 boys. `name` holds them joined. */
+  runners?: string[];
+  /** High jump only: mark per height in cm. */
+  hj?: HjCard;
   heat?: number;
   lane?: number;
   attempts?: Attempt[];
@@ -46,7 +51,10 @@ export interface CompEvent {
   scheduledAt: string;
   station: Station;
   startHeightCm?: number;
+  heightStepCm?: number;
   attemptsCount?: number;
+  /** Max entries per school; more than this blocks submitting. */
+  maxPerSchool?: number;
   status: EventStatus;
   entries: Record<string, Entry>;
   order: number;
@@ -73,9 +81,10 @@ export interface Competition {
   status: 'setup' | 'live' | 'finished';
   scoring: Scoring;
   run60Qualifiers: number;
-  maxPerSchoolPerEvent: number | null;
   publicNames: PublicNames;
   publicLive: boolean;
+  /** "Morale cup", picked by hand at the ceremony. */
+  moraleSchoolId?: string;
 }
 
 export type ParseResult = { ok: true; value: number } | { ok: false; error: string };

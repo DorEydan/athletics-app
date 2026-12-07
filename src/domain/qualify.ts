@@ -39,14 +39,18 @@ export function planFinalEntries(
 ): { set: Record<string, Entry>; remove: string[]; hasExistingResults: boolean } {
   const set: Record<string, Entry> = {};
   const keepIds = new Set<string>();
+  let nextLane: number;
   for (const q of qualifiers) {
     const id = finalEntryId(q.sourceEntryId);
     keepIds.add(id);
     const existing = final.entries[id];
+    nextLane = Object.keys(set).length + 1;
     set[id] = {
       name: q.entry.name,
       schoolId: q.entry.schoolId,
-      ...(q.entry.teamLabel ? { teamLabel: q.entry.teamLabel } : {}),
+      ...(q.entry.bib ? { bib: q.entry.bib } : {}),
+      // lanes follow qualifying order until HQ changes them
+      lane: existing?.lane ?? nextLane,
       result: copyHeatTimes ? q.time : (existing?.result ?? null),
       status: copyHeatTimes ? 'ok' : (existing?.status ?? 'ok'),
       generated: true,

@@ -1,19 +1,33 @@
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
   type DocumentReference,
 } from 'firebase/firestore';
 import { buildSeedEvents } from '../../data/schedule.seed';
 import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
 import type { CompEvent, Competition, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
-import { newId, newJoinCode, paths } from '../../firebase/db';
+import { getFbAuth } from '../../firebase/auth';
+import { DEFAULT_FIELD_CODE, newId, normalizeCode, paths } from '../../firebase/db';
+import type { AuditRecord } from '../../domain/auditLog';
+
+/** Every owner action is written to the same audit log as results. */
+function logAdmin(compId: string, action: string, after: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  const uid = getFbAuth().currentUser?.uid;
+  if (!uid) return Promise.resolve();
+  const clean = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v ?? null]));
+  return addDoc(collection(getDb(), paths.audit(compId)), { ...extra, action: `admin:${action}`, after: clean, by: uid, byName: 'מנהל', at: serverTimestamp() }).then(() => undefined);
+}
+
+/** The code currently in use (kept when switching competitions). */
+async function currentCode(): Promise<string> {
+  return (await readSecrets())?.judgeCode || DEFAULT_FIELD_CODE;
+}
 
 export const DEFAULT_COMP: Omit<Competition, 'id' | 'name' | 'date'> = {
   venue: '',
   status: 'setup',
   scoring: { points: [3, 2, 1], relayMultiplier: 1 },
-  run60Qualifiers: 6,
-  maxPerSchoolPerEvent: null,
+  run60Qualifiers: 4,
   publicNames: 'full',
   publicLive: true,
 };
@@ -30,21 +44,28 @@ export async function createCompetition(name: string, date: string, makeActive: 
   }
   DEFAULT_SCHOOLS.forEach((name, order) => batch.set(doc(collection(db, paths.schools(compId))), { name, order }));
   await batch.commit();
+  await logAdmin(compId, 'create', { name, date });
   if (makeActive) await activateCompetition(compId);
   return compId;
 }
 
-/** Point meta/active at a competition and rotate the judge code (old judges are disconnected). */
+/** Point meta/active at a competition. Judges of the previous one are disconnected. */
 export async function activateCompetition(compId: string) {
   const db = getDb();
+  const code = await currentCode();
   const batch = writeBatch(db);
   batch.set(doc(db, paths.active), { compId });
-  batch.set(doc(db, paths.secrets), { judgeCode: newJoinCode(), compId });
+  batch.set(doc(db, paths.secrets), { judgeCode: code, compId });
   await batch.commit();
+  await logAdmin(compId, 'activate');
 }
 
-export async function rotateJudgeCode(compId: string) {
-  await setDoc(doc(getDb(), paths.secrets), { judgeCode: newJoinCode(), compId });
+/** Change the field code: everyone who joined with the old one is disconnected. */
+export async function setFieldCode(compId: string, code: string) {
+  const judgeCode = normalizeCode(code);
+  if (judgeCode.length < 4) throw new Error('הקוד צריך להיות לפחות 4 תווים');
+  await setDoc(doc(getDb(), paths.secrets), { judgeCode, compId });
+  await logAdmin(compId, 'code');
 }
 
 export async function listCompetitions(): Promise<{ id: string; name: string; date: string }[]> {
@@ -64,24 +85,30 @@ export async function saveSchools(compId: string, names: string[], existing: Sch
     batch.set(doc(collection(db, paths.schools(compId))), { name, order: order++ });
   }
   await batch.commit();
+  await logAdmin(compId, 'schools', { count: order - existing.length });
 }
 
 export async function updateSchool(compId: string, id: string, data: Partial<School>) {
   await updateDoc(doc(getDb(), `${paths.schools(compId)}/${id}`), data);
+  await logAdmin(compId, 'school', data);
 }
 
 export async function deleteSchool(compId: string, id: string, events: CompEvent[]) {
   const used = events.some((e) => Object.values(e.entries).some((x) => x.schoolId === id));
   if (used) throw new Error('לבית הספר יש תוצאות – אי אפשר למחוק. אפשר לשנות את השם.');
   await deleteDoc(doc(getDb(), `${paths.schools(compId)}/${id}`));
+  await logAdmin(compId, 'schoolDelete', { schoolId: id });
 }
 
 export async function updateCompetition(compId: string, data: Partial<Competition>) {
   await updateDoc(doc(getDb(), paths.comp(compId)), data as Record<string, unknown>);
+  await logAdmin(compId, 'competition', data as Record<string, unknown>);
 }
 
 export async function updateEventMeta(compId: string, eventId: string, data: Partial<CompEvent>) {
-  await updateDoc(doc(getDb(), paths.event(compId, eventId)), data as Record<string, unknown>);
+  const clean = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : v]));
+  await updateDoc(doc(getDb(), paths.event(compId, eventId)), clean);
+  await logAdmin(compId, 'event', data as Record<string, unknown>, { eventId });
 }
 
 export async function readSecrets(): Promise<{ judgeCode: string; compId: string } | null> {
@@ -89,8 +116,9 @@ export async function readSecrets(): Promise<{ judgeCode: string; compId: string
   return s.exists() ? (s.data() as { judgeCode: string; compId: string }) : null;
 }
 
-export async function setJudgeBlocked(uid: string, blocked: boolean) {
+export async function setJudgeBlocked(compId: string, uid: string, name: string, blocked: boolean) {
   await updateDoc(doc(getDb(), paths.judge(uid)), { blocked });
+  await logAdmin(compId, 'judge', { name, blocked });
 }
 
 export async function listJudges(compId: string) {
@@ -98,10 +126,12 @@ export async function listJudges(compId: string) {
   return s.docs.map((d) => ({ uid: d.id, ...(d.data() as { name: string; blocked: boolean; code: string }) }));
 }
 
-export async function listAudit(compId: string, eventId: string) {
-  const s = await getDocs(query(collection(getDb(), paths.audit(compId)), where('eventId', '==', eventId)));
+/** Whole competition log, or one event's. Newest first. */
+export async function listAudit(compId: string, eventId?: string): Promise<(AuditRecord & { id: string })[]> {
+  const col = collection(getDb(), paths.audit(compId));
+  const s = await getDocs(eventId ? query(col, where('eventId', '==', eventId)) : col);
   return s.docs
-    .map((d) => ({ id: d.id, ...(d.data() as { action: string; entryId?: string; byName: string; before: unknown; after: unknown; at?: Timestamp }) }))
+    .map((d) => ({ id: d.id, ...(d.data() as AuditRecord) }))
     .sort((a, b) => (b.at?.toMillis() ?? 0) - (a.at?.toMillis() ?? 0));
 }
 
@@ -175,5 +205,6 @@ export async function restoreCompetition(json: Record<string, unknown>, asNewId:
     writes.slice(i, i + 400).forEach(([r, d]) => b.set(r, d as Record<string, unknown>));
     await b.commit();
   }
+  await logAdmin(compId, 'restore');
   return compId;
 }

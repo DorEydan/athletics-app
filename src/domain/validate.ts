@@ -1,4 +1,4 @@
-import { DISCIPLINES } from '../data/disciplines';
+import { DISCIPLINES, HEAT_SIZE_60 } from '../data/disciplines';
 import { effectiveEntry } from './rank';
 import type { CompEvent } from './types';
 
@@ -8,40 +8,50 @@ export interface EntryWarning {
 }
 
 /** Non-blocking warnings shown to the judge. */
-export function eventWarnings(ev: CompEvent, maxPerSchool: number | null): EntryWarning[] {
+export function eventWarnings(ev: CompEvent): EntryWarning[] {
   const out: EntryWarning[] = [];
   const [lo, hi] = DISCIPLINES[ev.discipline].plausible;
-  const seenNames = new Map<string, string>();
-  const perSchool = new Map<string, number>();
+  const relay = ev.discipline === 'relay6x60';
+  const seenNames = new Set<string>();
+  const seenBibs = new Set<string>();
+  const perHeat = new Map<number, number>();
 
   for (const [id, e] of Object.entries(ev.entries)) {
     const { result } = effectiveEntry(e, ev);
     if (result !== null && (result < lo || result > hi)) out.push({ entryId: id, message: 'תוצאה חריגה – לבדוק' });
     if (!e.schoolId) out.push({ entryId: id, message: 'חסר בית ספר' });
-    if (ev.discipline !== 'relay6x60') {
-      const key = `${e.name.trim().replace(/\s+/g, ' ')}|${e.schoolId}`;
-      if (e.name.trim()) {
-        if (seenNames.has(key)) out.push({ entryId: id, message: 'שם כפול באותו בית ספר' });
-        else seenNames.set(key, id);
-      } else out.push({ entryId: id, message: 'חסר שם' });
+    if (relay) {
+      const runners = e.runners ?? [];
+      const girls = runners.slice(0, 3).filter(Boolean).length;
+      const boys = runners.slice(3, 6).filter(Boolean).length;
+      if (girls + boys > 0 && (girls !== 3 || boys !== 3)) out.push({ entryId: id, message: `בנבחרת צריך 3 בנות ו-3 בנים (יש ${girls} ו-${boys})` });
+      continue;
     }
-    if (e.schoolId) perSchool.set(e.schoolId, (perSchool.get(e.schoolId) ?? 0) + 1);
+    const name = e.name.trim().replace(/\s+/g, ' ');
+    if (!name) out.push({ entryId: id, message: 'חסר שם' });
+    else {
+      const key = `${name}|${e.schoolId}`;
+      if (seenNames.has(key)) out.push({ entryId: id, message: 'שם כפול באותו בית ספר' });
+      seenNames.add(key);
+    }
+    const bib = e.bib?.trim();
+    if (!bib) out.push({ entryId: id, message: 'חסר מספר חזה' });
+    else {
+      if (seenBibs.has(bib)) out.push({ entryId: id, message: `מספר חזה ${bib} מופיע פעמיים` });
+      seenBibs.add(bib);
+    }
+    if (ev.discipline === 'run60' && ev.round === 'heats' && e.heat) perHeat.set(e.heat, (perHeat.get(e.heat) ?? 0) + 1);
   }
-  if (maxPerSchool !== null) {
-    for (const [sid, n] of perSchool) if (n > maxPerSchool) out.push({ entryId: null, message: `יותר מ-${maxPerSchool} משתתפים מבית ספר אחד (${sid})` });
-  }
+  for (const [heat, n] of perHeat) if (n > HEAT_SIZE_60) out.push({ entryId: null, message: `מקצה ${heat}: ${n} רצים (המותר ${HEAT_SIZE_60})` });
   return out;
 }
 
-/** Relay: same school + same team label twice. */
-export function duplicateTeams(ev: CompEvent): string[] {
-  if (ev.discipline !== 'relay6x60') return [];
-  const seen = new Set<string>();
-  const dups: string[] = [];
-  for (const [id, e] of Object.entries(ev.entries)) {
-    const k = `${e.schoolId}|${e.teamLabel ?? ''}`;
-    if (seen.has(k)) dups.push(id);
-    seen.add(k);
-  }
-  return dups;
+/** Problems that block submitting: too many entries from one school. */
+export function blockingProblems(ev: CompEvent, schoolName: Map<string, string>): string[] {
+  if (!ev.maxPerSchool) return [];
+  const perSchool = new Map<string, number>();
+  for (const e of Object.values(ev.entries)) if (e.schoolId) perSchool.set(e.schoolId, (perSchool.get(e.schoolId) ?? 0) + 1);
+  return [...perSchool]
+    .filter(([, n]) => n > ev.maxPerSchool!)
+    .map(([sid, n]) => `${schoolName.get(sid) ?? sid}: ${n} רשומים, מותר ${ev.maxPerSchool} מבית ספר`);
 }

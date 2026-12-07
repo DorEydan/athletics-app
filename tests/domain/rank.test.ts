@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveFieldResult, rankEvent } from '../../src/domain/rank';
 import { computeStandings, buildPublicPayload } from '../../src/domain/standings';
 import { selectQualifiers, planFinalEntries, finalEntryId } from '../../src/domain/qualify';
-import { eventWarnings, duplicateTeams } from '../../src/domain/validate';
+import { eventWarnings, blockingProblems } from '../../src/domain/validate';
 import { buildSeedEvents } from '../../src/data/schedule.seed';
 import type { CompEvent, Entry, School, Scoring } from '../../src/domain/types';
 
@@ -188,14 +188,24 @@ describe('60m qualification', () => {
 });
 
 describe('warnings', () => {
-  it('flags implausible result, duplicate name, missing school', () => {
-    const w = eventWarnings(ev({ entries: { a: e('דנה', 's1', 300), b: e('דנה', 's1', 900), c: e('יוסי', '', 900) } }), null);
-    expect(w.map((x) => x.message)).toEqual(['תוצאה חריגה – לבדוק', 'שם כפול באותו בית ספר', 'חסר בית ספר']);
+  it('flags implausible result, duplicate name, missing school and bib problems', () => {
+    const w = eventWarnings(ev({ entries: { a: e('A', 's1', 100, { bib: '1' }), b: e('A', 's1', 950, { bib: '1' }), c: e('C', '', 950) } }));
+    expect(w.map((x) => x.message)).toEqual(expect.arrayContaining(['תוצאה חריגה – לבדוק', 'שם כפול באותו בית ספר', 'חסר בית ספר', 'מספר חזה 1 מופיע פעמיים', 'חסר מספר חזה']));
   });
-  it('max per school when set', () => {
-    expect(eventWarnings(ev({ entries: { a: e('A', 's1', 900), b: e('B', 's1', 900) } }), 1).length).toBe(1);
+  it('more than 4 runners in a 60m heat', () => {
+    const entries = Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`r${i}`, e(`R${i}`, 's1', null, { bib: String(i), heat: 1 })]));
+    expect(eventWarnings(ev({ round: 'heats', entries })).some((x) => x.message.includes('מקצה 1'))).toBe(true);
   });
-  it('duplicate relay teams', () => {
-    expect(duplicateTeams(ev({ discipline: 'relay6x60', entries: { a: e('', 's1', 6000, { teamLabel: 'א' }), b: e('', 's1', 6100, { teamLabel: 'א' }) } }))).toEqual(['b']);
+  it('relay composition', () => {
+    const w = eventWarnings(ev({ discipline: 'relay6x60', entries: { a: e('x', 's1', 6000, { runners: ['a', 'b', '', 'c', 'd', 'e'] }) } }));
+    expect(w.some((x) => x.message.includes('3 בנות'))).toBe(true);
+  });
+  it('school limit blocks', () => {
+    const names = new Map([['s1', 'אלמוג']]);
+    const three = { a: e('A', 's1', 7000), b: e('B', 's1', 7100), c: e('C', 's1', 7200) };
+    expect(blockingProblems(ev({ discipline: 'run350', maxPerSchool: 2, entries: three }), names)).toHaveLength(1);
+    const two = { a: three.a, b: three.b };
+    expect(blockingProblems(ev({ discipline: 'run350', maxPerSchool: 2, entries: two }), names)).toHaveLength(0);
+    expect(blockingProblems(ev({ discipline: 'relay6x60', maxPerSchool: 1, entries: two }), names)).toHaveLength(1);
   });
 });

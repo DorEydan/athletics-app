@@ -11,8 +11,8 @@ import { addDoc, collection, deleteDoc, deleteField, doc, getDoc, serverTimestam
 let env: RulesTestEnvironment;
 const C = 'comp1';
 const CODE = 'ABCDEFGHJK';
-const G = { firebase: { sign_in_provider: 'google.com' as const } };
-const ADMIN = { email: 'admin@example.com', email_verified: true, ...G };
+const PW = { firebase: { sign_in_provider: 'password' as const } };
+const OWNER = 'owner-main';
 
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':');
@@ -40,7 +40,7 @@ beforeEach(async () => {
   });
 });
 
-const admin = () => env.authenticatedContext('admin', ADMIN).firestore();
+const admin = () => env.authenticatedContext(OWNER, PW as never).firestore();
 const judge = (uid = 'j1') => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } } as never).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 const entryUpdate = (uid: string) => ({ 'entries.x1.name': 'דנה', 'entries.x1.result': 985, updatedBy: uid, updatedAt: serverTimestamp() });
@@ -64,17 +64,15 @@ describe('admin', () => {
     await assertSucceeds(updateDoc(doc(admin(), `competitions/${C}/events/locked`), { status: 'open' }));
     await assertSucceeds(setDoc(doc(admin(), `publicStandings/${C}`), { hidden: true }));
   });
-  it('admin email match is case-insensitive', async () => {
-    const db = env.authenticatedContext('a2', { email: 'Admin@Example.com', email_verified: true, ...G } as never).firestore();
-    await assertSucceeds(getDoc(doc(db, 'config/secrets')));
+  it('the backup owner account works too', async () => {
+    await assertSucceeds(getDoc(doc(env.authenticatedContext('owner-backup', PW as never).firestore(), 'config/secrets')));
   });
-  it('admin email via a non-Google provider is not admin', async () => {
-    const db = env.authenticatedContext('p', { email: 'admin@example.com', email_verified: true, firebase: { sign_in_provider: 'password' } } as never).firestore();
+  it('another password account is not the owner', async () => {
+    await assertFails(getDoc(doc(env.authenticatedContext('someone', { email: 'owner@athletics.local', ...PW } as never).firestore(), 'config/secrets')));
+  });
+  it('the owner uid with another provider is not the owner', async () => {
+    const db = env.authenticatedContext(OWNER, { firebase: { sign_in_provider: 'anonymous' } } as never).firestore();
     await assertFails(getDoc(doc(db, 'config/secrets')));
-  });
-  it('unverified or other email is not admin', async () => {
-    await assertFails(getDoc(doc(env.authenticatedContext('x', { email: 'admin@example.com', email_verified: false, ...G } as never).firestore(), 'config/secrets')));
-    await assertFails(getDoc(doc(env.authenticatedContext('y', { email: 'other@example.com', email_verified: true, ...G } as never).firestore(), 'config/secrets')));
   });
 });
 
@@ -130,6 +128,24 @@ describe('judge writes', () => {
     await assertFails(updateDoc(ref, { status: 'submitted', submittedBy: 'someone', updatedBy: 'j1' }));
     await assertSucceeds(updateDoc(ref, { status: 'submitted', submittedBy: 'j1', updatedBy: 'j1' }));
   });
+  it('one write cannot add one entry and remove two', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), `competitions/${C}/events/e1`), {
+      status: 'open', entries: { a: { name: 'a' }, b: { name: 'b' } },
+    }));
+    const ref = doc(judge(), `competitions/${C}/events/e1`);
+    await assertFails(updateDoc(ref, { 'entries.a': deleteField(), 'entries.b': deleteField(), 'entries.n': { name: 'n' }, updatedBy: 'j1' }));
+  });
+  it('reopening a submitted event needs the explicit marker', async () => {
+    const ref = doc(judge(), `competitions/${C}/events/e1`);
+    await assertSucceeds(updateDoc(ref, { status: 'submitted', updatedBy: 'j1' }));
+    await assertFails(updateDoc(ref, { status: 'open', updatedBy: 'j1' }));
+    await assertSucceeds(updateDoc(ref, { status: 'open', reopenedAt: serverTimestamp(), updatedBy: 'j1' }));
+  });
+  it('two judges write different fields of the same event', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), 'judges/j2'), { name: 'שני', code: CODE, compId: C, blocked: false }));
+    await assertSucceeds(updateDoc(doc(judge(), `competitions/${C}/events/e1`), { 'entries.a.result': 900, updatedBy: 'j1' }));
+    await assertSucceeds(updateDoc(doc(judge('j2'), `competitions/${C}/events/e1`), { 'entries.b.result': 910, 'entries.b.hj.105': 'O', updatedBy: 'j2' }));
+  });
   it('judge cannot write a locked event', async () => {
     await assertFails(updateDoc(doc(judge(), `competitions/${C}/events/locked`), entryUpdate('j1')));
   });
@@ -163,8 +179,9 @@ describe('judge writes', () => {
 describe('audit', () => {
   it('judge creates own audit entry, cannot read or spoof', async () => {
     const col = collection(judge(), `competitions/${C}/audit`);
-    await assertSucceeds(addDoc(col, { by: 'j1', at: serverTimestamp(), action: 'update' }));
-    await assertFails(addDoc(col, { by: 'other', at: serverTimestamp(), action: 'update' }));
+    await assertSucceeds(addDoc(col, { by: 'j1', byName: 'משגיח', at: serverTimestamp(), action: 'update' }));
+    await assertFails(addDoc(col, { by: 'other', byName: 'משגיח', at: serverTimestamp(), action: 'update' }));
+    await assertFails(addDoc(col, { by: 'j1', byName: 'מנהל', at: serverTimestamp(), action: 'update' }));
     await assertFails(getDoc(doc(judge(), `competitions/${C}/audit/a`)));
   });
   it('admin can delete audit (privacy cleanup)', async () => {

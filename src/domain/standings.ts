@@ -62,6 +62,7 @@ export function computeStandings(events: CompEvent[], schools: School[], scoring
 
 export interface PublicRow {
   place: number | null;
+  bib: string;
   name: string;
   schoolId: string;
   school: string;
@@ -89,12 +90,14 @@ export interface PublicPayload {
   events: PublicEvent[];
   scoredEventsDone: number;
   scoredEventsTotal: number;
+  /** Morale cup winner's school name, '' until picked. */
+  morale: string;
 }
 
-export function buildPublicPayload(comp: Pick<Competition, 'name' | 'scoring' | 'publicNames' | 'publicLive'>, events: CompEvent[], schools: School[]): PublicPayload {
+export function buildPublicPayload(comp: Pick<Competition, 'name' | 'scoring' | 'publicNames' | 'publicLive' | 'moraleSchoolId'>, events: CompEvent[], schools: School[]): PublicPayload {
   const scoredTotal = events.filter((e) => e.scored).length;
   if (!comp.publicLive) {
-    return { hidden: true, compName: comp.name, schools: [], events: [], scoredEventsDone: 0, scoredEventsTotal: scoredTotal };
+    return { hidden: true, compName: comp.name, schools: [], events: [], scoredEventsDone: 0, scoredEventsTotal: scoredTotal, morale: '' };
   }
   const { standings } = computeStandings(events, schools, comp.scoring);
   const schoolName = new Map(schools.map((s) => [s.id, s.name]));
@@ -111,6 +114,7 @@ export function buildPublicPayload(comp: Pick<Competition, 'name' | 'scoring' | 
     events: pubEvents,
     scoredEventsDone: events.filter(isCounted).length,
     scoredEventsTotal: scoredTotal,
+    morale: (comp.moraleSchoolId && schoolName.get(comp.moraleSchoolId)) || '',
   };
 }
 
@@ -128,6 +132,7 @@ function publicEvent(ev: CompEvent, ranking: EventRanking, schoolName: Map<strin
       const school = schoolName.get(r.entry.schoolId) ?? 'בית ספר לא ידוע';
       return {
         place: r.unresolvedTie ? null : r.place,
+        bib: mode === 'none' ? '' : (r.entry.bib ?? ''),
         name: displayName(r.entry, mode, school, isRelay(ev)),
         schoolId: r.entry.schoolId,
         school,

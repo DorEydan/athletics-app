@@ -37,6 +37,14 @@ export function usesMinutes(e: Pick<CompEvent, 'discipline'>): boolean {
   return e.discipline === 'run350' || e.discipline === 'relay6x60';
 }
 
+export const HEAT_SIZE_60 = 4;
+
+/** City rules: 1 kg shot, 2 kg for grade 6 boys. */
+export function shotWeightKg(e: Pick<CompEvent, 'discipline' | 'grade' | 'gender'>): number | null {
+  if (e.discipline !== 'shotPut') return null;
+  return e.grade === 6 && e.gender === 'boys' ? 2 : 1;
+}
+
 export function categoryLabel(e: Pick<CompEvent, 'grade' | 'gender'>): string {
   if (e.grade === null) return GENDER_LABEL[e.gender];
   return `${GENDER_LABEL[e.gender]} ${GRADE_LABEL[e.grade]}`;

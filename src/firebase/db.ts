@@ -1,9 +1,9 @@
 import {
-  collection, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch, type DocumentData, type Firestore,
+  collection, deleteField, doc, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type DocumentData, type Firestore,
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import type { CompEvent, Competition, Entry, School } from '../domain/types';
+import type { CompEvent, Competition, Entry, School, Station } from '../domain/types';
 import { getDb } from './init';
 import { reconcileOutbox, recordEdit } from './outbox';
 
@@ -26,13 +26,9 @@ export function newId(len = 12): string {
   return Array.from(arr, (n) => ID_CHARS[n % ID_CHARS.length]).join('');
 }
 
-/** Join code alphabet without look-alikes (0/O, 1/I/l). */
-export function newJoinCode(): string {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  const arr = new Uint32Array(10);
-  crypto.getRandomValues(arr);
-  return Array.from(arr, (n) => chars[n % chars.length]).join('');
-}
+/** The field code. The owner can change it; comparison ignores case. */
+export const DEFAULT_FIELD_CODE = 'eilat';
+export const normalizeCode = (c: string) => c.trim().toLowerCase();
 
 export interface SnapState<T> {
   data: T;
@@ -105,12 +101,15 @@ export function useSchools(compId: string | null): SnapState<School[]> {
   );
 }
 
-export function useEvents(compId: string | null): SnapState<CompEvent[]> {
+/** Judges pass their station so each phone reads only its own events. */
+export function useEvents(compId: string | null, station?: Station | null): SnapState<CompEvent[]> {
   return useSnap<CompEvent[]>(
     compId
       ? (set) =>
           onSnapshot(
-            collection(getDb(), paths.events(compId)),
+            station
+              ? query(collection(getDb(), paths.events(compId)), where('station', '==', station))
+              : collection(getDb(), paths.events(compId)),
             { includeMetadataChanges: true },
             (s) => {
               const data = s.docs.map((d) => ({ entries: {}, ...d.data(), id: d.id }) as CompEvent).sort((a, b) => a.order - b.order);
@@ -121,7 +120,7 @@ export function useEvents(compId: string | null): SnapState<CompEvent[]> {
           )
       : null,
     [],
-    [compId],
+    [compId, station ?? null],
   );
 }
 
@@ -132,7 +131,8 @@ export interface Actor {
   name: string;
 }
 
-type EntryPatch = Partial<Omit<Entry, 'createdAt' | 'updatedAt' | 'updatedBy'>>;
+/** Keys may be dotted ("hj.105") to update one value inside a map. */
+export type EntryPatch = Partial<Omit<Entry, 'createdAt' | 'updatedAt' | 'updatedBy'>> & { [path: `hj.${number}`]: string | undefined };
 
 /**
  * Field-level entry update + audit record in one batch (works offline).
@@ -160,7 +160,7 @@ export function writeEntry(
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId, entryId, action: opts.isNew ? 'create' : 'update',
     before: opts.before ? pick(opts.before, Object.keys(patch)) : null,
-    after: patch, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+    after: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null])), by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
   for (const [k, v] of Object.entries(patch)) {
     recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' });
@@ -181,7 +181,8 @@ export function deleteEntry(compId: string, eventId: string, entryId: string, be
   return batch.commit();
 }
 
-export function setEventStatus(compId: string, eventId: string, status: CompEvent['status'], actor: Actor): Promise<void> {
+/** `reopen` marks a deliberate submitted -> open change (the rules refuse a stale automatic one). */
+export function setEventStatus(compId: string, eventId: string, status: CompEvent['status'], actor: Actor, reopen = false): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
   const upd: Record<string, unknown> = { status, updatedAt: serverTimestamp(), updatedBy: actor.uid };
@@ -189,6 +190,7 @@ export function setEventStatus(compId: string, eventId: string, status: CompEven
     upd.submittedBy = actor.uid;
     upd.submittedAt = serverTimestamp();
   }
+  if (reopen) upd.reopenedAt = serverTimestamp();
   batch.update(doc(db, paths.event(compId, eventId)), upd);
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId, action: `status:${status}`, by: actor.uid, byName: actor.name, at: serverTimestamp(),
@@ -222,9 +224,22 @@ export function applyFinalPlan(
   return Promise.all([batch.commit(), ...extra]).then(() => undefined);
 }
 
+/** Add a pasted start list to one event in a single write. */
+export function addEntries(compId: string, eventId: string, rows: Entry[], actor: Actor): Promise<void> {
+  const db = getDb();
+  const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  for (const row of rows) upd[`entries.${newId()}`] = { ...row, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  const batch = writeBatch(db);
+  batch.update(doc(db, paths.event(compId, eventId)), upd);
+  batch.set(doc(collection(db, paths.audit(compId))), {
+    eventId, action: 'startList', after: { count: rows.length }, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
 function pick(o: Partial<Entry>, keys: string[]) {
   const r: Record<string, unknown> = {};
-  for (const k of keys) r[k] = (o as Record<string, unknown>)[k] ?? null;
+  for (const k of keys) r[k] = k.split('.').reduce<unknown>((v, part) => (v as Record<string, unknown> | undefined)?.[part], o) ?? null;
   return r;
 }
 function stripTimes(e: Entry) {

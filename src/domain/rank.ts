@@ -1,3 +1,4 @@
+import { hjSummary } from './highJump';
 import type { Attempt, CompEvent, Entry, EntryStatus, Scoring } from './types';
 
 export interface RankedRow {
@@ -20,7 +21,7 @@ export interface EventRanking {
 }
 
 /** Best numeric attempt, and whether all planned attempts are fouls. */
-export function deriveFieldResult(attempts: Attempt[] | undefined, attemptsCount = 3): { result: number | null; allFouls: boolean } {
+export function deriveFieldResult(attempts: Attempt[] | undefined, attemptsCount = 2): { result: number | null; allFouls: boolean } {
   if (!attempts || attempts.length === 0) return { result: null, allFouls: false };
   const nums = attempts.filter((a): a is number => typeof a === 'number');
   const result = nums.length ? Math.max(...nums) : null;
@@ -32,13 +33,27 @@ export function deriveFieldResult(attempts: Attempt[] | undefined, attemptsCount
 /** Result + status after applying field-event attempt rules. */
 export function effectiveEntry(entry: Entry, ev: Pick<CompEvent, 'discipline' | 'attemptsCount'>): { result: number | null; status: EntryStatus } {
   if ((ev.discipline === 'longJump' || ev.discipline === 'shotPut') && entry.attempts && entry.attempts.length) {
-    const { result, allFouls } = deriveFieldResult(entry.attempts, ev.attemptsCount ?? 3);
+    const { result, allFouls } = deriveFieldResult(entry.attempts, ev.attemptsCount ?? 2);
     if (entry.status !== 'ok') return { result, status: entry.status };
     if (allFouls) return { result: null, status: 'NM' };
     return { result, status: 'ok' };
   }
+  if (ev.discipline === 'highJump' && entry.hj && Object.keys(entry.hj).length) {
+    const { best, eliminated } = hjSummary(entry.hj);
+    if (entry.status !== 'ok') return { result: best, status: entry.status };
+    return { result: best, status: best === null && eliminated ? 'NM' : 'ok' };
+  }
   return { result: entry.result, status: entry.status };
 }
+
+/** High jump count-back: [misses at the best height, misses up to it]. */
+function countBack(entry: Entry, discipline: CompEvent['discipline']): [number, number] {
+  if (discipline !== 'highJump' || !entry.hj) return [0, 0];
+  const s = hjSummary(entry.hj);
+  return [s.failsAtBest, s.totalFails];
+}
+
+const strip = <T extends { back: unknown }>({ back: _back, ...r }: T) => r;
 
 function better(measure: CompEvent['measure'], a: number, b: number): number {
   return measure === 'time' ? a - b : b - a;
@@ -47,18 +62,20 @@ function better(measure: CompEvent['measure'], a: number, b: number): number {
 export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' | 'discipline' | 'attemptsCount'>, scoring: Scoring): EventRanking {
   const all = Object.entries(ev.entries).map(([entryId, entry]) => {
     const { result, status } = effectiveEntry(entry, ev);
-    return { entryId, entry, result, status };
+    return { entryId, entry, result, status, back: countBack(entry, ev.discipline) };
   });
   const rankable = all.filter((r) => r.status === 'ok' && r.result !== null);
   const rest = all.filter((r) => !(r.status === 'ok' && r.result !== null));
 
-  rankable.sort((a, b) => better(ev.measure, a.result!, b.result!) || a.entry.name.localeCompare(b.entry.name, 'he'));
+  const compare = (a: (typeof rankable)[number], b: (typeof rankable)[number]) =>
+    better(ev.measure, a.result!, b.result!) || a.back[0] - b.back[0] || a.back[1] - b.back[1];
+  rankable.sort((a, b) => compare(a, b) || a.entry.name.localeCompare(b.entry.name, 'he'));
 
-  // group by equal result
+  // group by equal result (and equal count-back in high jump)
   const groups: (typeof rankable)[] = [];
   for (const r of rankable) {
     const last = groups[groups.length - 1];
-    if (last && last[0].result === r.result) last.push(r);
+    if (last && compare(last[0], r) === 0) last.push(r);
     else groups.push([r]);
   }
 
@@ -70,7 +87,7 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
 
   for (const g of groups) {
     if (g.length === 1) {
-      rows.push({ ...g[0], place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
+      rows.push({ ...strip(g[0]), place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
       place += 1;
       continue;
     }
@@ -79,17 +96,17 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
     if (resolved) {
       const ordered = [...g].sort((a, b) => a.entry.tiebreak! - b.entry.tiebreak!);
       for (const r of ordered) {
-        rows.push({ ...r, place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
+        rows.push({ ...strip(r), place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
         place += 1;
       }
     } else {
       const affectsScoring = place <= nScoring;
       if (affectsScoring) blockingTie = true;
-      for (const r of g) rows.push({ ...r, place, points: 0, unresolvedTie: affectsScoring });
+      for (const r of g) rows.push({ ...strip(r), place, points: 0, unresolvedTie: affectsScoring });
       place += g.length;
     }
   }
 
-  for (const r of rest) rows.push({ ...r, place: null, points: 0, unresolvedTie: false });
+  for (const r of rest) rows.push({ ...strip(r), place: null, points: 0, unresolvedTie: false });
   return { rows, blockingTie };
 }

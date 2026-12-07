@@ -1,23 +1,22 @@
 rules_version = '2';
 
-// Roles (see PLAN.md §4, §9):
-//   admin  = Google sign-in with an email in ADMIN_EMAILS (lowercase)
-//   judge  = anonymous sign-in + judges/{uid} holding the current join code for the active competition
+// Roles (see PLAN.md §15ה):
+//   owner  = Email/Password account whose uid is listed in OWNER_UIDS (scripts/set-owners.mjs)
+//   judge  = anonymous sign-in + judges/{uid} holding the current field code for the active competition
 //   public = no auth; reads meta/active and publicStandings only
-// Keep ADMIN_EMAILS in sync with VITE_ADMIN_EMAILS (.env.local). scripts/set-admins.mjs rewrites this line.
+// The default uids exist only in the local emulator: a client cannot choose its own uid.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function ADMIN_EMAILS() { return ['admin@example.com']; }
+    function OWNER_UIDS() { return ['owner-main', 'owner-backup']; }
 
     function signedIn() { return request.auth != null; }
 
     function isAdmin() {
       return signedIn()
-        && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.get('email_verified', false) == true
-        && request.auth.token.get('email', '').lower() in ADMIN_EMAILS();
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.uid in OWNER_UIDS();
     }
 
     function secretsPath() { return /databases/$(database)/documents/config/secrets; }
@@ -96,7 +95,8 @@ service cloud.firestore {
 
       match /audit/{a} {
         allow read, delete: if isAdmin();
-        allow create: if (isAdmin() || isJudge(c))
+        allow create: if (isAdmin()
+              || (isJudge(c) && request.resource.data.byName == get(judgePath()).data.name))
           && request.resource.data.by == request.auth.uid
           && request.resource.data.at == request.time;
       }
@@ -105,13 +105,16 @@ service cloud.firestore {
     function judgeEventUpdate() {
       return resource.data.status != 'locked'
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt'])
+             .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt', 'reopenedAt'])
         && (request.resource.data.status == resource.data.status
             || request.resource.data.status in ['open', 'submitted'])
         && request.resource.data.entries is map
         && request.resource.data.entries.size() <= 200
         // a judge removes at most one entry per write (no mass wipe)
-        && request.resource.data.entries.size() >= resource.data.entries.size() - 1
+        && request.resource.data.entries.diff(resource.data.entries).removedKeys().size() <= 1
+        // reopening a submitted event must be deliberate: a stale offline "open" is refused
+        && (!(resource.data.status == 'submitted' && request.resource.data.status == 'open')
+            || request.resource.data.get('reopenedAt', null) == request.time)
         && request.resource.data.get('updatedBy', '') == request.auth.uid
         && (!('submittedBy' in request.resource.data.diff(resource.data).affectedKeys())
             || request.resource.data.submittedBy == request.auth.uid);
