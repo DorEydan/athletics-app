@@ -27,6 +27,8 @@ function sortKey(id: string, e: Entry, localOrder: Map<string, number>): [number
 export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: Props) {
   const [drafts, setDrafts] = useState<string[]>([]);
   const [localOrder] = useState(() => new Map<string, number>());
+  // rows already written from this screen: a late save must not re-create them with empty defaults
+  const [created] = useState(() => new Set<string>());
   const [showTiebreak, setShowTiebreak] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,7 +57,8 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
 
   const save = (entryId: string, patch: EntryPatch, resultChanged: boolean) => {
     const existing = event.entries[entryId];
-    const isNew = !existing;
+    const isNew = !existing && !created.has(entryId);
+    if (isNew) created.add(entryId);
     let full: EntryPatch = patch;
     if (isNew) full = { name: '', schoolId: '', result: null, status: 'ok', ...patch };
     // a refused automatic "open" (someone already submitted) is harmless: the result is a separate write

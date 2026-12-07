@@ -12,6 +12,9 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
   const focused = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const last = useRef(value);
+  // the idle timer must call the newest handler, not the one from the render it was set in
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
 
   useEffect(() => {
     if (!focused.current) {
@@ -24,7 +27,7 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
     window.clearTimeout(timer.current);
     if (v !== last.current) {
       last.current = v;
-      commit(v);
+      commitRef.current(v);
     }
   };
 
