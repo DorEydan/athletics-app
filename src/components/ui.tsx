@@ -68,3 +68,14 @@ export function Chip({ active, onClick, children, disabled }: { active: boolean;
     </button>
   );
 }
+
+/** Unknown address inside a section: say so instead of a blank page. */
+export function NotFound({ home, homeLabel }: { home: string; homeLabel: string }) {
+  return (
+    <div className="mx-auto max-w-md p-8 text-center">
+      <p className="text-xl font-bold">הדף לא נמצא</p>
+      <p className="mt-2 text-slate-600">ייתכן שהקישור ישן או שהוקלד לא נכון.</p>
+      <Link to={home} className="btn btn-primary mt-5 inline-block">{homeLabel}</Link>
+    </div>
+  );
+}

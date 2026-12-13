@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router';
-import { Loading } from '../../components/ui';
+import { Loading, NotFound } from '../../components/ui';
 import AdminLayout from './AdminLayout';
 import { CeremonyPage, Dashboard, EventAdminPage, JudgesPage, ManagePage, SetupPage } from './AdminPages';
 
@@ -19,6 +19,7 @@ export default function AdminRoutes() {
         <Route path="ceremony" element={<CeremonyPage />} />
         <Route path="export" element={<Suspense fallback={<Loading />}><ExportPage /></Suspense>} />
         <Route path="manage" element={<ManagePage />} />
+        <Route path="*" element={<NotFound home="/admin" homeLabel="חזרה למטה" />} />
       </Route>
     </Routes>
   );

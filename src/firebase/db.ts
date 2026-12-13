@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { CompEvent, Competition, Entry, School, Station } from '../domain/types';
 import { getDb } from './init';
 import { reconcileOutbox, recordEdit } from './outbox';
+import { newListenerId, removeListener, reportListener } from './connection';
 
 export const paths = {
   active: 'meta/active',
@@ -47,7 +48,15 @@ function useSnap<T>(subscribe: ((set: (s: SnapState<T>) => void) => () => void) 
       return;
     }
     setState((s) => ({ ...s, loading: true, key }));
-    return subscribe((s) => setState({ ...s, key }));
+    const id = newListenerId();
+    const unsub = subscribe((s) => {
+      reportListener(id, s.error ? 'error' : s.fromCache ? 'cache' : 'server');
+      setState({ ...s, key });
+    });
+    return () => {
+      unsub();
+      removeListener(id);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   // State produced for other inputs (e.g. before the user id arrived) counts as still loading.

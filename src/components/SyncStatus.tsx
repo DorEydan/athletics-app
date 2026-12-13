@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { dismissOutbox, subscribeOutbox, type OutboxItem } from '../firebase/outbox';
 import { persistenceDisabled } from '../firebase/init';
+import { connectionState, subscribeConnection, type Connection } from '../firebase/connection';
+
+function useConnection(): Connection {
+  const [c, setC] = useState<Connection>(() => connectionState());
+  useEffect(() => subscribeConnection(() => setC(connectionState())), []);
+  return c;
+}
 
 function useOnline() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -27,6 +34,7 @@ export function useOutbox(): OutboxItem[] {
 export function SyncBadge() {
   const items = useOutbox();
   const online = useOnline();
+  const conn = useConnection();
   const failed = items.filter((i) => i.failed).length;
   const pending = items.length - failed;
   let cls = 'bg-green-100 text-green-900 border-green-500';
@@ -34,9 +42,15 @@ export function SyncBadge() {
   if (failed) {
     cls = 'bg-red-100 text-red-900 border-red-600';
     text = `🔴 לא נשמר (${failed}) – פנה למנהל`;
-  } else if (pending || !online) {
+  } else if (conn === 'error') {
+    cls = 'bg-red-100 text-red-900 border-red-600';
+    text = '🔴 אין גישה לשרת – רענן את הדף או היכנס מחדש';
+  } else if (!online || conn === 'offline') {
     cls = 'bg-amber-100 text-amber-950 border-amber-500';
-    text = online ? `🟠 שולח… (${pending})` : `🟠 שמור במכשיר, ממתין לרשת${pending ? ` (${pending})` : ''}`;
+    text = `🟠 אין חיבור לשרת – נשמר במכשיר${pending ? ` (${pending} ממתינים)` : ''}`;
+  } else if (pending) {
+    cls = 'bg-amber-100 text-amber-950 border-amber-500';
+    text = `🟠 שולח… (${pending})`;
   }
   return <span className={`inline-block rounded-full border-2 px-3 py-1 text-sm font-bold ${cls}`}>{text}</span>;
 }
