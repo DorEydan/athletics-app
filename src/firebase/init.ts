@@ -6,6 +6,11 @@ import {
 
 const env = import.meta.env;
 export const USE_EMULATORS = env.VITE_USE_EMULATORS === 'true';
+/**
+ * Demo through a public tunnel: the page's own server proxies the emulators,
+ * so Firestore and Auth talk to the page origin (https, port 443) instead of :8080/:9099.
+ */
+export const EMULATOR_SAME_ORIGIN = USE_EMULATORS && env.VITE_EMULATOR_SAME_ORIGIN === 'true';
 
 export const firebaseConfig = {
   apiKey: env.VITE_FB_API_KEY || 'demo-key',
@@ -42,17 +47,20 @@ function emulatorHost(): string {
 export function getDb(persistent = true): Firestore {
   if (db) return db;
   const a = getFbApp();
+  const origin = EMULATOR_SAME_ORIGIN && typeof window !== 'undefined'
+    ? { host: window.location.host, ssl: window.location.protocol === 'https:' }
+    : {};
   if (persistent && typeof indexedDB !== 'undefined') {
     try {
-      db = initializeFirestore(a, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+      db = initializeFirestore(a, { ...origin, localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
     } catch {
       persistenceDisabled = true;
     }
   } else if (persistent) {
     persistenceDisabled = true;
   }
-  db ??= initializeFirestore(a, { localCache: memoryLocalCache() });
-  if (USE_EMULATORS) connectFirestoreEmulator(db, emulatorHost(), 8080);
+  db ??= initializeFirestore(a, { ...origin, localCache: memoryLocalCache() });
+  if (USE_EMULATORS && !EMULATOR_SAME_ORIGIN) connectFirestoreEmulator(db, emulatorHost(), 8080);
   return db;
 }
 

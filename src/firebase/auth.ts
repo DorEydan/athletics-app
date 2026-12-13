@@ -3,14 +3,14 @@ import {
   type Auth, type User,
 } from 'firebase/auth';
 import { useEffect, useState } from 'react';
-import { emulatorHost, OWNER_LOGINS, getFbApp, USE_EMULATORS } from './init';
+import { EMULATOR_SAME_ORIGIN, emulatorHost, OWNER_LOGINS, getFbApp, USE_EMULATORS } from './init';
 
 let auth: Auth | undefined;
 
 export function getFbAuth(): Auth {
   if (!auth) {
     auth = getAuth(getFbApp());
-    if (USE_EMULATORS) connectAuthEmulator(auth, `http://${emulatorHost()}:9099`, { disableWarnings: true });
+    if (USE_EMULATORS) connectAuthEmulator(auth, EMULATOR_SAME_ORIGIN ? window.location.origin : `http://${emulatorHost()}:9099`, { disableWarnings: true });
   }
   return auth;
 }

@@ -49,6 +49,19 @@ npm run build            # בדיקת טיפוסים + בנייה
 
 אין צורך בשרת אצלך ואין port forwarding: הכול רץ ב-Firebase (חינם, תוכנית Spark).
 
+## הדגמה מהמחשב דרך מנהרה (בלי Firebase אמיתי)
+
+לתצוגה בלבד, לא ליום התחרות: גרסת הפיתוח (Emulator) לא מאובטחת באמת.
+
+```powershell
+npm run demo:emulators   # נתונים נשמרים ב-.demo-data ונטענים בהפעלה הבאה
+npm run demo:build
+npm run demo:serve       # http://127.0.0.1:4173, מעביר את התעבורה ל-Emulator
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --no-autoupdate --url http://127.0.0.1:4173
+```
+
+הכתובת `https://....trycloudflare.com` מודפסת בפלט של cloudflared ומשתנה בכל הפעלה. המחשב צריך להישאר דלוק ומחובר.
+
 ## מבנה
 
 - `src/domain` – לוגיקה טהורה (פענוח קלט, דירוג, קפיצה לגובה, ניקוד, עלייה לגמר, רשימות זינוק, יומן) + `tests/domain`
