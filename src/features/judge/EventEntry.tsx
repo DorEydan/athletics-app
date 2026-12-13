@@ -141,7 +141,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
       {ranking.blockingTie && (
         <WarnBox>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex-1 font-bold">⚖️ יש שוויון בתוצאה במקומות 1–3. אין מקום משותף – צריך להכריע.</span>
+            <span className="flex-1 font-bold">⚖️ יש שוויון בתוצאה {tiePlacesText(ranking.rows)}. אין מקום משותף – צריך להכריע.</span>
             {canEdit && (
               <button className="btn-primary" onClick={() => setShowTiebreak(true)}>
                 הכרע שוויון
@@ -213,7 +213,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
 
       {ranking.blockingTie && canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
         <p className="mt-4 font-semibold text-amber-800">
-          ⚖️ יש שוויון במקומות 1–3.{' '}
+          ⚖️ יש שוויון {tiePlacesText(ranking.rows)}.{' '}
           <button type="button" className="underline" onClick={() => setShowTiebreak(true)}>הכרע שוויון</button>
         </p>
       )}
@@ -478,4 +478,13 @@ function TiebreakDialog({ rows, schoolName, onSave, onClose }: {
       </div>
     </div>
   );
+}
+
+/** "על מקום 2 (2 מתחרים)" / "על המקומות 1 ו-3": names the places that wait for a tiebreak. */
+function tiePlacesText(rows: { place: number | null; unresolvedTie: boolean }[]): string {
+  const sizes = new Map<number, number>();
+  for (const r of rows) if (r.unresolvedTie && r.place !== null) sizes.set(r.place, (sizes.get(r.place) ?? 0) + 1);
+  const ranges = [...sizes].sort((a, b) => a[0] - b[0]).map(([p, n]) => `${p}–${p + n - 1}`);
+  if (!ranges.length) return '';
+  return ranges.length === 1 ? `במקומות ${ranges[0]}` : `במקומות ${ranges.slice(0, -1).join(', ')} ו-${ranges[ranges.length - 1]}`;
 }
