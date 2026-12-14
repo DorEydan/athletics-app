@@ -15,16 +15,26 @@ function HomeQr() {
   useEffect(() => {
     // loaded on demand: keeps the QR library out of the bundle every visitor downloads
     import('qrcode')
-      .then((m) => m.default.toDataURL(url, { width: 400, margin: 2, errorCorrectionLevel: 'M' }))
+      .then((m) => m.default.toDataURL(url, { width: 800, margin: 2, errorCorrectionLevel: 'M' }))
       .then(setQr)
       .catch(() => setQr(null));
   }, [url]);
+  const [big, setBig] = useState(false);
   if (!qr) return null;
   return (
-    <div className="mt-6 flex flex-col items-center gap-2">
-      <img src={qr} alt="QR לעמוד הבית" className="w-44 rounded-xl bg-white p-1" />
-      <span className="text-sm text-slate-500">סרקו כדי לפתוח בטלפון</span>
-    </div>
+    <>
+      <button type="button" onClick={() => setBig(true)} className="mx-auto mt-4 flex flex-col items-center gap-2" aria-label="הצג את ה-QR במסך מלא">
+        <img src={qr} alt="QR לעמוד הבית" className="w-56 rounded-xl bg-white p-3 ring-1 ring-slate-200" />
+        <span className="text-base font-medium text-slate-700">סרקו לפתיחה בטלפון</span>
+        <span className="text-sm text-slate-500">לחיצה מגדילה למסך מלא</span>
+      </button>
+      {big && (
+        <button type="button" onClick={() => setBig(false)} className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-white p-6" aria-label="סגור">
+          <img src={qr} alt="QR לעמוד הבית" className="h-[min(80vmin,640px)] w-[min(80vmin,640px)]" />
+          <span className="text-2xl font-bold text-slate-800">סרקו לפתיחה בטלפון</span>
+        </button>
+      )}
+    </>
   );
 }
 
