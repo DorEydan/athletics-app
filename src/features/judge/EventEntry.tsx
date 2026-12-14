@@ -126,6 +126,8 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         <StatusChip status={event.status} />
       </div>
 
+      <FieldRules discipline={event.discipline} />
+
       {error && (
         <ErrorBox>
           {error}{' '}
@@ -263,6 +265,32 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         </div>
       )}
     </div>
+  );
+}
+
+/** Judging rules for the field events: the city document plus the general rules it leaves out. */
+const FIELD_RULES: Partial<Record<CompEvent['discipline'], string[]>> = {
+  shotPut: [
+    'ביד אחת, מהמקום. הכדור צמוד לצוואר או לסנטר ונהדף מהכתף.',
+    'פסילה: זריקה במקום הדיפה (היד יורדת מתחת לכתף או נמשכת לאחור), דריכה על קו ההדיפה או מעבר לו לפני שהכדור נחת, כדור שנוחת על קווי הגזרה או מחוץ להם.',
+    'מדידה: מהסימן הקרוב ביותר של הכדור אל הקצה הפנימי של קו ההדיפה. מעגלים כלפי מטה לס"מ שלם.',
+  ],
+  longJump: [
+    'ניתור מרגל אחת. דריכה מעבר לקו הניתור: פסילה.',
+    'מדידה: מהסימן הקרוב ביותר בחול שהשאיר הגוף אל קו הניתור. מעגלים כלפי מטה לס"מ שלם.',
+  ],
+};
+
+function FieldRules({ discipline }: { discipline: CompEvent['discipline'] }) {
+  const rules = FIELD_RULES[discipline];
+  if (!rules) return null;
+  return (
+    <details className="mb-3 rounded-lg border border-slate-300 bg-white px-3 py-2">
+      <summary className="cursor-pointer font-semibold">📏 כללי שיפוט ומדידה</summary>
+      <ul className="mt-2 list-disc space-y-1 pr-5 text-slate-700">
+        {rules.map((r) => <li key={r}>{r}</li>)}
+      </ul>
+    </details>
   );
 }
 

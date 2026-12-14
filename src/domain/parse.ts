@@ -99,7 +99,8 @@ export function parseDistance(input: string): ParseResult {
     if (n >= 100 && n <= 2500) return ok(n);
     return err('לא ברור: הקלד במטרים, לדוגמה 3.45');
   }
-  const v = decimalToHundredths(s);
+  // a reading in mm (3.456) is rounded down to the whole cm, as the rules measure
+  const v = decimalToHundredths(s.replace(/^(\d+\.\d{2})\d+$/, '$1'));
   if (v === null) return err('פורמט מרחק לא תקין (לדוגמה 3.45)');
   if (v === 0) return err('מרחק חייב להיות גדול מאפס');
   return ok(v);

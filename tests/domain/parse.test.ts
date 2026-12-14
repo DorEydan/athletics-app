@@ -27,9 +27,9 @@ describe('parseTimeParts', () => {
 });
 
 describe('parseDistance', () => {
-  it.each([['3.45', 345], ['3,45', 345], ['12', 1200], ['345', 345], ['3.4', 340], ['1.14', 114]])('%s -> %s', (s, want) =>
+  it.each([['3.45', 345], ['3,45', 345], ['12', 1200], ['345', 345], ['3.4', 340], ['1.14', 114], ['3.456', 345], ['4,809', 480]])('%s -> %s', (s, want) =>
     expect(v(parseDistance(s))).toBe(want));
-  it.each(['', '25', '99', '0', '3.456', 'a'])('rejects %s', (s) => expect(parseDistance(s).ok).toBe(false));
+  it.each(['', '25', '99', '0', '3.4.5', 'a'])('rejects %s', (s) => expect(parseDistance(s).ok).toBe(false));
 });
 
 describe('parseHeight', () => {
