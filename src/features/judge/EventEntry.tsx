@@ -299,6 +299,8 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
   const e: Entry = entry ?? { name: '', schoolId: '', result: null, status: 'ok' };
   const relay = isRelay(event);
   const highJump = event.discipline === 'highJump';
+  // 350 m runners break for the inside lane after the start, so no lane is kept
+  const showLane = event.discipline !== 'run350';
   const [pickSchool, setPickSchool] = useState(false);
   const school = schools.find((s) => s.id === e.schoolId);
   // rows prepared by HQ (or already filled) show one summary line; details open on demand
@@ -323,7 +325,7 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
             </div>
             <div className="text-slate-600">
               {!relay && school?.name}
-              {showHeatLane && (e.heat || e.lane) && <span>{!relay && ' · '}{e.heat ? `מקצה ${e.heat} ` : ''}{e.lane ? `מסלול ${e.lane}` : ''}</span>}
+              {showHeatLane && (e.heat || (showLane && e.lane)) && <span>{!relay && ' · '}{e.heat ? `מקצה ${e.heat} ` : ''}{showLane && e.lane ? `מסלול ${e.lane}` : ''}</span>}
             </div>
           </div>
           <button type="button" className="btn-ghost min-h-10 px-3 text-base" onClick={() => setEditing(true)}>
@@ -369,7 +371,7 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
       {showHeatLane && (
         <div className="flex flex-wrap items-end gap-3">
           {!relay && <TextField className="w-20" label="מקצה" inputMode="numeric" value={e.heat ? String(e.heat) : ''} onCommit={(v) => onSave({ heat: v ? Number(v) || undefined : undefined }, false)} />}
-          <TextField className="w-20" label="מסלול" inputMode="numeric" value={e.lane ? String(e.lane) : ''} onCommit={(v) => onSave({ lane: v ? Number(v) || undefined : undefined }, false)} />
+          {showLane && <TextField className="w-20" label="מסלול" inputMode="numeric" value={e.lane ? String(e.lane) : ''} onCommit={(v) => onSave({ lane: v ? Number(v) || undefined : undefined }, false)} />}
           {complete && (
             <button type="button" className="btn-ghost min-h-10 text-base" onClick={() => setEditing(false)}>
               סגור פרטים

@@ -17,7 +17,8 @@ const OWNER = 'owner-main';
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':');
   env = await initializeTestEnvironment({
-    projectId: 'demo-athletics',
+    // own project: clearFirestore() must never wipe the demo data in 'demo-athletics'
+    projectId: 'demo-athletics-rules-test',
     firestore: { rules: readFileSync('firestore.rules', 'utf8'), host, port: Number(port) },
   });
 });
