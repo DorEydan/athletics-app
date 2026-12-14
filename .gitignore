@@ -11,3 +11,4 @@ firestore-debug.log
 tsconfig.tsbuildinfo
 .demo-data/
 firebase.lan.json
+demo-qr/
