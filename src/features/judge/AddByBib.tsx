@@ -10,7 +10,7 @@ import type { CompEvent, Entry, School } from '../../domain/types';
 type NewRow = Pick<Entry, 'bib' | 'name' | 'schoolId' | 'review' | 'heat' | 'lane'>;
 
 /** 60m: the first heat with room, and the first free lane in it. */
-export function nextHeatLane(event: CompEvent, heat?: number): { heat?: number; lane?: number } {
+export function nextHeatLane(event: CompEvent): { heat?: number; lane?: number } {
   if (event.discipline !== 'run60') return {};
   const rows = Object.values(event.entries);
   const freeLane = (h: number | undefined) => {
@@ -21,8 +21,8 @@ export function nextHeatLane(event: CompEvent, heat?: number): { heat?: number; 
   };
   if (event.round !== 'heats') return { lane: freeLane(undefined) };
   const size = (h: number) => rows.filter((e) => e.heat === h).length;
-  let h = heat ?? Math.max(1, ...rows.map((e) => e.heat ?? 1));
-  if (!heat && size(h) >= HEAT_SIZE_60) h += 1;
+  let h = Math.max(1, ...rows.map((e) => e.heat ?? 1));
+  if (size(h) >= HEAT_SIZE_60) h += 1;
   return { heat: h, lane: freeLane(h) };
 }
 
@@ -35,7 +35,6 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
   const [otherChild, setOther] = useState(false);
   const [name, setName] = useState('');
   const [schoolId, setSchoolId] = useState('');
-  const [heatText, setHeatText] = useState('');
   const [added, setAdded] = useState<{ text: string; undo: () => void } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -49,8 +48,7 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
   const school = schools.find((s) => s.id === (hit ? hit.schoolId : match?.kind === 'range' ? match.schoolId : schoolId));
   const typedName = !hit || other;
   const ready = !!bib && !taken && !!school && (!other || !!name.trim());
-  const heats = event.discipline === 'run60' && event.round === 'heats';
-  const place = nextHeatLane(event, Number(heatText) || undefined);
+  const place = nextHeatLane(event);
 
   const reset = () => {
     setText('');
@@ -64,8 +62,6 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
     const undo = onAdd({ bib, name: finalName, schoolId: school!.id, ...(other ? { review: 'swapped' as const } : {}), ...place });
     setAdded({ text: `${bib}${finalName ? ` ${finalName}` : ''}${place.heat ? `, מקצה ${place.heat} מסלול ${place.lane}` : ''}`, undo });
     reset();
-    // a heat picked by hand stays until it is full
-    if (heatText && Object.values(event.entries).filter((e) => e.heat === Number(heatText)).length + 1 >= HEAT_SIZE_60) setHeatText('');
     input.current?.focus();
   };
 
@@ -99,12 +95,6 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
             }}
           />
         </label>
-        {heats && (
-          <label className="w-20 text-center text-sm">
-            מקצה
-            <input className="field mt-1 min-h-16! px-1 text-center text-2xl!" inputMode="numeric" value={heatText} placeholder={String(nextHeatLane(event).heat)} onChange={(e) => setHeatText(e.target.value.replace(/\D/g, ''))} />
-          </label>
-        )}
       </div>
 
       {byName && text.trim() && (
