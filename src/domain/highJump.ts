@@ -13,8 +13,7 @@ export const HJ_STEP_CM = 5;
 export interface HjSummary {
   /** Highest cleared height (cm), null = nothing cleared. */
   best: number | null;
-  failsAtBest: number;
-  /** Misses up to and including the best height (misses above it do not count). */
+  /** Misses up to and including the best height (misses above it do not count). Decides ties: fewer is better. */
   totalFails: number;
   eliminated: boolean;
 }
@@ -28,7 +27,6 @@ export function hjSummary(card: HjCard): HjSummary {
   const best = heights.length ? Math.max(...heights) : null;
   return {
     best,
-    failsAtBest: best === null ? 0 : misses(card[String(best)]),
     totalFails: best === null ? 0 : cells.filter(([h]) => h <= best).reduce((n, [, c]) => n + misses(c), 0),
     eliminated: cells.some(([, c]) => c === 'XX'),
   };

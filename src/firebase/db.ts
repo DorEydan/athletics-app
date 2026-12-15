@@ -183,6 +183,25 @@ export function writeEntry(
   return batch.commit();
 }
 
+/** The judge's decision on one tie, in a single write: every tied row gets its order (1 first), or none does. */
+export function writeTiebreak(compId: string, eventId: string, order: { id: string; before: Entry }[], actor: Actor): Promise<void> {
+  const db = getDb();
+  const batch = writeBatch(db);
+  const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
+  order.forEach(({ id, before }, i) => {
+    upd[`entries.${id}.tiebreak`] = i + 1;
+    upd[`entries.${id}.updatedAt`] = serverTimestamp();
+    upd[`entries.${id}.updatedBy`] = actor.uid;
+    batch.set(doc(collection(db, paths.audit(compId))), {
+      eventId, entryId: id, action: 'update', before: pick(before, ['tiebreak']), after: { tiebreak: i + 1 },
+      by: actor.uid, byName: actor.name, at: serverTimestamp(),
+    });
+    recordEdit({ compId, eventId, entryId: id, field: 'tiebreak', value: i + 1, label: before.name });
+  });
+  batch.update(doc(db, paths.event(compId, eventId)), upd);
+  return batch.commit();
+}
+
 export function deleteEntry(compId: string, eventId: string, entryId: string, before: Entry, actor: Actor): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);

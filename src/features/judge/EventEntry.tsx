@@ -5,7 +5,7 @@ import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank'
 import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
-import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, type Actor, type EntryPatch } from '../../firebase/db';
+import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
 import { BarPicker, currentBar, HighJumpMarks } from './HighJump';
 import { AttemptsField, RunnersField, TextField, Time60Field, TimeMinSecField } from './inputs';
@@ -35,6 +35,11 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
   const locked = event.status === 'locked';
   const canEdit = isAdmin || !locked;
   const ranking = useMemo(() => rankEvent(event, comp.scoring), [event, comp.scoring]);
+  /** The first tie that waits for a decision. */
+  const tiedGroup = useMemo(() => {
+    const tied = ranking.rows.filter((r) => r.unresolvedTie);
+    return tied.filter((r) => r.place === tied[0].place);
+  }, [ranking]);
   const warnings = useMemo(() => eventWarnings(event), [event]);
   const schoolName = useMemo(() => new Map(schools.map((s) => [s.id, s.name])), [schools]);
   const tooMany = useMemo(() => blockingProblems(event, schoolName), [event, schoolName]);
@@ -152,13 +157,15 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
           </div>
         </WarnBox>
       )}
-      {showTiebreak && (
+      {showTiebreak && tiedGroup.length > 0 && (
         <TiebreakDialog
-          rows={ranking.rows}
+          // a result changed while the dialog is open: start over with the new tie
+          key={tiedGroup.map((r) => `${r.entryId}:${r.result}`).join()}
+          group={tiedGroup}
           schoolName={schoolName}
           onClose={() => setShowTiebreak(false)}
           onSave={(order) => {
-            order.forEach((id, i) => writeEntry(comp.id, event.id, id, { tiebreak: i + 1 }, actor, { before: event.entries[id], label: event.entries[id].name }).catch(fail));
+            writeTiebreak(comp.id, event.id, order.map((id) => ({ id, before: event.entries[id] })), actor).catch(fail);
             setShowTiebreak(false);
           }}
         />
@@ -275,6 +282,11 @@ const FIELD_RULES: Partial<Record<CompEvent['discipline'], string[]>> = {
     'פסילה: זריקה במקום הדיפה (היד יורדת מתחת לכתף או נמשכת לאחור), דריכה על קו ההדיפה או מעבר לו לפני שהכדור נחת, כדור שנוחת על קווי הגזרה או מחוץ להם.',
     'מדידה: מהסימן הקרוב ביותר של הכדור אל הקצה הפנימי של קו ההדיפה. מעגלים כלפי מטה לס"מ שלם.',
   ],
+  highJump: [
+    'כל סגנון, בניתור מרגל אחת בלבד. 2 ניסיונות בכל גובה.',
+    'שוויון בגובה: מנצח מי שיש לו פחות כישלונות בסך הכול, עד הגובה האחרון שעבר.',
+    'גם מספר הכישלונות שווה: מקום משותף, ועל המקום הבא מדלגים. אין מה להכריע.',
+  ],
   longJump: [
     'ניתור מרגל אחת. דריכה מעבר לקו הניתור: פסילה.',
     'מדידה: מהסימן הקרוב ביותר בחול שהשאיר הגוף אל קו הניתור. מעגלים כלפי מטה לס"מ שלם.',
@@ -308,8 +320,9 @@ function LivePodium({ rows, measure, schoolName, relay }: { rows: RankedRow[]; m
               {relay ? (schoolName.get(r.entry.schoolId) ?? '?') : r.entry.name || '—'}
               {!relay && <span className="font-normal text-slate-600"> · {schoolName.get(r.entry.schoolId) ?? '?'}</span>}
               {r.unresolvedTie && <span className="text-amber-700"> (שוויון)</span>}
+              {r.shared && <span className="font-normal text-slate-600"> (מקום משותף)</span>}
             </span>
-            <span dir="ltr" className="font-mono font-bold">
+            <span className="font-bold tabular-nums">
               {formatResult(measure, r.result)}
             </span>
           </li>
@@ -459,13 +472,10 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
   );
 }
 
-function TiebreakDialog({ rows, schoolName, onSave, onClose }: {
-  rows: RankedRow[]; schoolName: Map<string, string>; onSave: (orderedIds: string[]) => void; onClose: () => void;
+function TiebreakDialog({ group, schoolName, onSave, onClose }: {
+  group: RankedRow[]; schoolName: Map<string, string>; onSave: (orderedIds: string[]) => void; onClose: () => void;
 }) {
-  // first unresolved group
-  const tied = rows.filter((r) => r.unresolvedTie);
-  const firstPlace = tied[0]?.place;
-  const group = tied.filter((r) => r.place === firstPlace);
+  const firstPlace = group[0]?.place;
   const [order, setOrder] = useState(group.map((r) => r.entryId));
   const byId = new Map(group.map((r) => [r.entryId, r]));
   const move = (i: number, d: number) => {

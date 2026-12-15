@@ -7,7 +7,7 @@ export const DISCIPLINES: Record<Discipline, { label: string; measure: Measure; 
   longJump: { label: 'קפיצה למרחק', measure: 'distance', plausible: [100, 600] },
   highJump: { label: 'קפיצה לגובה', measure: 'height', plausible: [60, 180] },
   shotPut: { label: 'הדיפה', measure: 'distance', plausible: [100, 1500] },
-  relay6x60: { label: 'שליחים 6×60', measure: 'time', plausible: [4000, 12000] },
+  relay6x60: { label: 'שליחים \u20666×60\u2069' /* isolated, or Hebrew text shows it as 60×6 */, measure: 'time', plausible: [4000, 12000] },
 };
 
 export const STATIONS: Record<Station, string> = {
@@ -43,6 +43,10 @@ export function usesMinutes(e: Pick<CompEvent, 'discipline'>): boolean {
 }
 
 export const HEAT_SIZE_60 = 4;
+/** From the 60m heats to the final. */
+export const QUALIFIERS_60 = 4;
+/** Places 1-5 in every scored event. Provisional numbers (organizer, 15.12.2026). */
+export const DEFAULT_POINTS = [50, 40, 30, 20, 10];
 
 /** City rules: 1 kg shot, 2 kg for grade 6 boys. */
 export function shotWeightKg(e: Pick<CompEvent, 'discipline' | 'grade' | 'gender'>): number | null {

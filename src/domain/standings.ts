@@ -69,6 +69,8 @@ export interface PublicRow {
   result: string;
   status: EntryStatus;
   points: number;
+  /** High jump: official shared place. Missing in boards published before this field existed. */
+  shared?: boolean;
 }
 
 export interface PublicEvent {
@@ -139,6 +141,7 @@ function publicEvent(ev: CompEvent, ranking: EventRanking, schoolName: Map<strin
         result: formatResult(ev.measure, r.result),
         status: r.status,
         points: r.points,
+        ...(r.shared ? { shared: true } : {}),
       };
     }),
   };

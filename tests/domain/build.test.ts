@@ -5,7 +5,7 @@ import { planFinalEntries, selectQualifiers } from '../../src/domain/qualify';
 import { rankEvent } from '../../src/domain/rank';
 import { parseStartList } from '../../src/domain/startList';
 import { buildSeedEvents } from '../../src/data/schedule.seed';
-import { shotWeightKg } from '../../src/data/disciplines';
+import { DEFAULT_POINTS, shotWeightKg } from '../../src/data/disciplines';
 import type { HjCard } from '../../src/domain/highJump';
 import type { CompEvent, Entry, School } from '../../src/domain/types';
 
@@ -28,20 +28,32 @@ describe('high jump', () => {
     expect(hjUndo('X')).toBeUndefined();
   });
   it('fails above the best height do not count', () => {
-    expect(hjSummary({ '95': 'XO', '100': 'O', '105': 'XX' })).toEqual({ best: 100, failsAtBest: 0, totalFails: 1, eliminated: true });
+    expect(hjSummary({ '95': 'XO', '100': 'O', '105': 'XX' })).toEqual({ best: 100, totalFails: 1, eliminated: true });
   });
-  it('same height: fewer misses at that height wins, then fewer misses overall', () => {
+  it('same height: fewer misses overall wins, wherever they were', () => {
     const p = places(hjEvent({
-      a: jumper('A', { '100': 'O', '105': 'XO' }),
-      b: jumper('B', { '100': 'XO', '105': 'O' }),
-      c: jumper('C', { '100': 'O', '105': 'O' }),
+      a: jumper('A', { '95': 'O', '100': 'O', '105': 'XO' }),
+      b: jumper('B', { '95': 'XO', '100': 'XO', '105': 'O' }),
+      c: jumper('C', { '95': 'O', '100': 'O', '105': 'O' }),
     }));
-    expect([p.c, p.b, p.a]).toEqual([1, 2, 3]);
+    expect([p.c, p.a, p.b]).toEqual([1, 2, 3]);
   });
-  it('identical cards need the judge; tiebreak resolves', () => {
-    const card: HjCard = { '100': 'O' };
-    expect(rankEvent(hjEvent({ a: jumper('A', card), b: jumper('B', card) }), scoring).blockingTie).toBe(true);
-    expect(places(hjEvent({ a: jumper('A', card, { tiebreak: 2 }), b: jumper('B', card, { tiebreak: 1 }) }))).toEqual({ a: 2, b: 1 });
+  it('trying one more height and failing does not cost a place', () => {
+    expect(places(hjEvent({ a: jumper('A', { '100': 'O', '105': 'XX' }), b: jumper('B', { '100': 'O' }) }))).toEqual({ a: 1, b: 1 });
+  });
+  it('still equal = shared place: full points for both, next place skipped, nothing to decide', () => {
+    const tied: HjCard = { '100': 'O', '105': 'XO' };
+    const r = rankEvent(hjEvent({
+      a: jumper('A', { '110': 'O' }),
+      b: jumper('B', tied, { tiebreak: 2 }), // an old manual order is ignored
+      c: jumper('C', tied, { tiebreak: 1 }),
+      d: jumper('D', { '105': 'XO', '100': 'XO' }),
+      e: jumper('E', { '100': 'O' }),
+      f: jumper('F', { '95': 'O' }),
+    }), { points: DEFAULT_POINTS, relayMultiplier: 1 });
+    expect(r.rows.map((x) => [x.place, x.points, x.shared])).toEqual([[1, 50, false], [2, 40, true], [2, 40, true], [4, 20, false], [5, 10, false], [6, 0, false]]);
+    expect(r.blockingTie).toBe(false);
+    expect(r.rows.some((x) => x.unresolvedTie)).toBe(false);
   });
   it('nothing cleared = NM; passing a low height is fine', () => {
     const r = rankEvent(hjEvent({ a: jumper('A', { '95': 'XX' }), b: jumper('B', { '95': '-', '100': 'O' }) }), scoring);

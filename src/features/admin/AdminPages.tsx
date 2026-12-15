@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import QRCode from 'qrcode';
-import { eventTitle, isRelay, STATION_ORDER, STATIONS } from '../../data/disciplines';
+import { DEFAULT_POINTS, eventTitle, isRelay, STATION_ORDER, STATIONS } from '../../data/disciplines';
 import { formatResult } from '../../domain/format';
 import { describeAudit } from '../../domain/auditLog';
 import { parseStartList } from '../../domain/startList';
@@ -229,6 +229,37 @@ function StartList({ compId, event, schools, actor }: { compId: string; event: C
 
 // ---------------- Setup ----------------
 
+/** Points for places 1-5. A place left at 0 at the end of the list is not a scoring place, so a tie there needs no decision. */
+function PointsFields({ points, onSave, onError }: { points: number[]; onSave: (points: number[]) => void; onError: (text: string) => void }) {
+  // What was typed here wins over the stored value: typing fast, the next field is left before the last save comes back.
+  const [typed, setTyped] = useState<Record<number, string>>({});
+  const values = DEFAULT_POINTS.map((_, i) => typed[i] ?? String(points[i] ?? 0));
+  const save = () => {
+    const next = values.map((v) => (v.trim() ? Number(v) : NaN));
+    if (next.every((n, i) => n === (points[i] ?? 0))) return;
+    const bad = next.findIndex((n) => !Number.isInteger(n) || n < 0);
+    if (bad >= 0) return onError(`ניקוד למקום ${bad + 1}: צריך מספר שלם, 0 או יותר. לא נשמר.`);
+    const high = next.findIndex((n, i) => i > 0 && n > next[i - 1]);
+    if (high >= 0) return onError(`ניקוד למקום ${high + 1} גבוה מהניקוד למקום ${high}. לא נשמר.`);
+    while (next.length && next[next.length - 1] === 0) next.pop();
+    if (!next.length) return onError('צריך נקודות לפחות למקום הראשון. לא נשמר.');
+    onSave(next);
+  };
+  return (
+    <fieldset className="sm:col-span-2">
+      <legend className="mb-1">נקודות לבית הספר לפי מקום</legend>
+      <div className="grid grid-cols-5 gap-2">
+        {DEFAULT_POINTS.map((_, i) => (
+          <label key={i} className="text-center text-sm text-slate-600">
+            מקום {i + 1}
+            <input className="field px-1 text-center" inputMode="numeric" value={values[i]} onChange={(e) => setTyped((t) => ({ ...t, [i]: e.target.value }))} onBlur={save} />
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function SetupPage() {
   const { comp, events, schools } = useAdminCtx();
   const [paste, setPaste] = useState('');
@@ -256,19 +287,7 @@ export function SetupPage() {
           מקום
           <input className="field" defaultValue={comp.venue} onBlur={(e) => changed(e.target.value, comp.venue) && run(updateCompetition(comp.id, { venue: e.target.value }))} />
         </label>
-        <label>
-          נקודות למקומות 1,2,3 (מופרד בפסיקים)
-          <input
-            className="field"
-            dir="ltr"
-            defaultValue={comp.scoring.points.join(',')}
-            onBlur={(e) => {
-              const pts = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number);
-              if (!pts.length || pts.some((n) => !Number.isFinite(n) || n < 0)) return setError('ניקוד לא תקין');
-              if (changed(pts.join(), comp.scoring.points.join())) run(updateCompetition(comp.id, { scoring: { ...comp.scoring, points: pts } }));
-            }}
-          />
-        </label>
+        <PointsFields points={comp.scoring.points} onSave={(points) => { setError(null); run(updateCompetition(comp.id, { scoring: { ...comp.scoring, points } })); }} onError={(text) => { setMsg(null); setError(text); }} />
         <label>
           מכפיל שליחים
           <input type="number" min={1} className="field" defaultValue={comp.scoring.relayMultiplier} onBlur={(e) => changed(e.target.value, comp.scoring.relayMultiplier) && run(updateCompetition(comp.id, { scoring: { ...comp.scoring, relayMultiplier: Number(e.target.value) || 1 } }))} />
@@ -392,12 +411,12 @@ export function JudgesPage() {
   if (!compId) return <NoComp />;
   const saveCode = () => {
     setError(null);
-    if (code && !window.confirm('להחליף קוד? כל צוות השטח ינותק ויצטרך להקליד את הקוד החדש.')) return;
+    if (code && !window.confirm('להחליף קוד? כל השופטים ינותקו ויצטרכו להקליד את הקוד החדש.')) return;
     setFieldCode(compId, draft).then(load).catch((e) => setError(errText(e)));
   };
 
   return (
-    <Page title="צוות שטח">
+    <Page title="שופטים">
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="card mb-4 text-center">
         <h2 className="text-xl font-bold">סרקו במצלמה, והקלידו את הקוד שקיבלתם מהמטה</h2>
@@ -469,8 +488,9 @@ export function CeremonyPage() {
                     <Medal place={x.place} />
                     <span className="flex-1">
                       {isRelay(e) ? (schoolName.get(x.entry.schoolId) ?? '?') : `${x.entry.name} · ${schoolName.get(x.entry.schoolId) ?? '?'}`}
+                      {x.shared && <span className="text-slate-600"> (מקום משותף)</span>}
                     </span>
-                    <span dir="ltr">{formatResult(e.measure, x.result)}</span>
+                    <span className="tabular-nums">{formatResult(e.measure, x.result)}</span>
                   </li>
                 ))}
               </ol>
@@ -547,7 +567,7 @@ export function ManagePage() {
             צור והפוך לפעילה
           </button>
           <button className="btn-secondary" disabled={busy} onClick={() => run(() => createCompetition(`ניסיון – ${name.trim()}`, date, true))}>
-            צור תחרות ניסיון (לאימון משגיחים)
+            צור תחרות ניסיון (לאימון שופטים)
           </button>
         </div>
       </section>
@@ -561,7 +581,7 @@ export function ManagePage() {
                 {c.name} · {c.date} {c.id === compId && <b className="text-green-700">(פעילה)</b>}
               </span>
               {c.id !== compId && (
-                <button className="btn-secondary min-h-9 text-sm" disabled={busy} onClick={() => window.confirm('להפוך לפעילה? צוות השטח של התחרות הנוכחית ינותק.') && run(() => activateCompetition(c.id))}>
+                <button className="btn-secondary min-h-9 text-sm" disabled={busy} onClick={() => window.confirm('להפוך לפעילה? השופטים של התחרות הנוכחית ינותקו.') && run(() => activateCompetition(c.id))}>
                   הפוך לפעילה
                 </button>
               )}

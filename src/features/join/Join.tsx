@@ -44,7 +44,7 @@ export default function Join() {
   };
 
   return (
-    <Page title="כניסת צוות שטח" back="/">
+    <Page title="כניסת שופט" back="/">
       <InAppBrowserBanner />
       {isAdminUser(user) && (
         <div className="my-3 rounded-lg border-2 border-brand bg-brand-soft p-3">

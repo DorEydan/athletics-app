@@ -4,6 +4,7 @@ import { Loading } from './components/ui';
 import { UpdatePrompt } from './components/UpdatePrompt';
 
 const Board = lazy(() => import('./features/board/Board'));
+const Rules = lazy(() => import('./features/rules/Rules'));
 const Join = lazy(() => import('./features/join/Join'));
 const JudgeRoutes = lazy(() => import('./features/judge/routes'));
 const AdminRoutes = lazy(() => import('./features/admin/routes'));
@@ -45,8 +46,11 @@ function Home() {
       <Link to="/board" className="btn-primary min-h-16 text-xl">
         🏆 לוח תוצאות
       </Link>
+      <Link to="/rules" className="btn-secondary min-h-16 text-xl">
+        📜 תקנון
+      </Link>
       <Link to="/judge" className="btn-secondary min-h-16 text-xl">
-        📝 כניסת משגיח
+        📝 כניסת שופט
       </Link>
       <Link to="/admin" className="btn-ghost">
         ניהול
@@ -56,10 +60,10 @@ function Home() {
   );
 }
 
-/** Offline service worker only for judges/admins, not for parents on the public board (saves bandwidth). */
+/** Offline service worker only for judges/admins, not for parents on the public pages (saves bandwidth). */
 function SwForAppUsers() {
   const { pathname } = useLocation();
-  return pathname.startsWith('/board') ? null : <UpdatePrompt />;
+  return pathname.startsWith('/board') || pathname.startsWith('/rules') ? null : <UpdatePrompt />;
 }
 
 export default function App() {
@@ -69,6 +73,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/board" element={<Board />} />
+          <Route path="/rules" element={<Rules />} />
           <Route path="/join" element={<Join />} />
           <Route path="/judge/*" element={<JudgeRoutes />} />
           <Route path="/admin/*" element={<AdminRoutes />} />

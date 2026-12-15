@@ -3,6 +3,7 @@ import { deriveFieldResult, rankEvent } from '../../src/domain/rank';
 import { computeStandings, buildPublicPayload } from '../../src/domain/standings';
 import { selectQualifiers, planFinalEntries, finalEntryId } from '../../src/domain/qualify';
 import { eventWarnings, blockingProblems, missingResults } from '../../src/domain/validate';
+import { DEFAULT_POINTS } from '../../src/data/disciplines';
 import { buildSeedEvents } from '../../src/data/schedule.seed';
 import type { CompEvent, Entry, School, Scoring } from '../../src/domain/types';
 
@@ -43,6 +44,14 @@ describe('rankEvent', () => {
   it('tie outside scoring places does not block', () => {
     const r = rankEvent(ev({ entries: { a: e('A', 's1', 900), b: e('B', 's2', 910), c: e('C', 's3', 920), d: e('D', 's1', 950), f: e('F', 's2', 950) } }), scoring);
     expect(r.blockingTie).toBe(false);
+  });
+
+  it('places 1-5 score, and a tie on place 5 needs a decision', () => {
+    const times = (last: number) => Object.fromEntries([900, 910, 920, 930, 940, last].map((t, i) => [`r${i}`, e(`R${i}`, 's1', t)]));
+    const five = { points: DEFAULT_POINTS, relayMultiplier: 1 };
+    expect(rankEvent(ev({ entries: times(950) }), five).rows.map((x) => x.points)).toEqual([50, 40, 30, 20, 10, 0]);
+    expect(rankEvent(ev({ entries: times(950) }), five).blockingTie).toBe(false);
+    expect(rankEvent(ev({ entries: times(940) }), five).blockingTie).toBe(true);
   });
 
   it('tie resolved by tiebreak', () => {

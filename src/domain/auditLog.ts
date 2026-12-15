@@ -47,7 +47,7 @@ const ACTION: Record<string, string> = {
   'admin:schools': 'הוסיף בתי ספר',
   'admin:schoolDelete': 'מחק בית ספר',
   'admin:code': 'החליף את הקוד לשטח',
-  'admin:judge': 'חסם/שחרר משגיח',
+  'admin:judge': 'חסם/שחרר שופט',
 };
 
 function value(field: string, v: unknown, ev: CompEvent | undefined, schools: Map<string, string>): string {

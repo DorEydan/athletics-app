@@ -12,6 +12,8 @@ export interface RankedRow {
   points: number;
   /** Tied on result with others and not resolved by tiebreak, inside the scoring places. */
   unresolvedTie: boolean;
+  /** High jump only: an official shared place. Everyone gets the place's full points and the next place is skipped. */
+  shared: boolean;
 }
 
 export interface EventRanking {
@@ -46,11 +48,9 @@ export function effectiveEntry(entry: Entry, ev: Pick<CompEvent, 'discipline' | 
   return { result: entry.result, status: entry.status };
 }
 
-/** High jump count-back: [misses at the best height, misses up to it]. */
-function countBack(entry: Entry, discipline: CompEvent['discipline']): [number, number] {
-  if (discipline !== 'highJump' || !entry.hj) return [0, 0];
-  const s = hjSummary(entry.hj);
-  return [s.failsAtBest, s.totalFails];
+/** High jump, same height: fewer misses wins. Still equal = shared place (organizer's rule, not the international count-back). */
+function countBack(entry: Entry, discipline: CompEvent['discipline']): number {
+  return discipline === 'highJump' && entry.hj ? hjSummary(entry.hj).totalFails : 0;
 }
 
 const strip = <T extends { back: unknown }>({ back: _back, ...r }: T) => r;
@@ -68,7 +68,7 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
   const rest = all.filter((r) => !(r.status === 'ok' && r.result !== null));
 
   const compare = (a: (typeof rankable)[number], b: (typeof rankable)[number]) =>
-    better(ev.measure, a.result!, b.result!) || a.back[0] - b.back[0] || a.back[1] - b.back[1];
+    better(ev.measure, a.result!, b.result!) || a.back - b.back;
   rankable.sort((a, b) => compare(a, b) || a.entry.name.localeCompare(b.entry.name, 'he'));
 
   // group by equal result (and equal count-back in high jump)
@@ -79,16 +79,23 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
     else groups.push([r]);
   }
 
+  const sharesPlaces = ev.discipline === 'highJump';
   const multiplier = ev.discipline === 'relay6x60' ? scoring.relayMultiplier : 1;
   const nScoring = ev.scored ? scoring.points.length : 0;
+  const pointsFor = (p: number) => (p <= nScoring ? scoring.points[p - 1] * multiplier : 0);
   const rows: RankedRow[] = [];
   let place = 1;
   let blockingTie = false;
 
   for (const g of groups) {
     if (g.length === 1) {
-      rows.push({ ...strip(g[0]), place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
+      rows.push({ ...strip(g[0]), place, points: pointsFor(place), unresolvedTie: false, shared: false });
       place += 1;
+      continue;
+    }
+    if (sharesPlaces) {
+      for (const r of g) rows.push({ ...strip(r), place, points: pointsFor(place), unresolvedTie: false, shared: true });
+      place += g.length;
       continue;
     }
     const tbs = g.map((r) => r.entry.tiebreak);
@@ -96,17 +103,17 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
     if (resolved) {
       const ordered = [...g].sort((a, b) => a.entry.tiebreak! - b.entry.tiebreak!);
       for (const r of ordered) {
-        rows.push({ ...strip(r), place, points: place <= nScoring ? scoring.points[place - 1] * multiplier : 0, unresolvedTie: false });
+        rows.push({ ...strip(r), place, points: pointsFor(place), unresolvedTie: false, shared: false });
         place += 1;
       }
     } else {
       const affectsScoring = place <= nScoring;
       if (affectsScoring) blockingTie = true;
-      for (const r of g) rows.push({ ...strip(r), place, points: 0, unresolvedTie: affectsScoring });
+      for (const r of g) rows.push({ ...strip(r), place, points: 0, unresolvedTie: affectsScoring, shared: false });
       place += g.length;
     }
   }
 
-  for (const r of rest) rows.push({ ...strip(r), place: null, points: 0, unresolvedTie: false });
+  for (const r of rest) rows.push({ ...strip(r), place: null, points: 0, unresolvedTie: false, shared: false });
   return { rows, blockingTie };
 }

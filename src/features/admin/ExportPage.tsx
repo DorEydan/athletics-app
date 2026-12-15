@@ -53,7 +53,7 @@ export default function ExportPage() {
             name: e.discipline === 'relay6x60' ? `${school}${x.entry.name ? ` (${x.entry.name})` : ''}` : x.entry.name,
             school, result: formatResult(e.measure, x.result),
             attempts: x.entry.hj ? hjHistory(x.entry.hj) : x.entry.attempts?.map((a) => (a === null ? '-' : a === 'X' ? 'X' : formatResult('distance', a).replace(" מ'", ''))).join(' | ') ?? '',
-            status: STATUS_LABEL[x.status], points: x.points,
+            status: x.shared ? 'מקום משותף' : STATUS_LABEL[x.status], points: x.points,
           };
           all.addRow(row);
           perDisc.get(e.discipline)!.addRow(row);

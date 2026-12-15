@@ -2,6 +2,7 @@ import {
   addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
   type DocumentReference,
 } from 'firebase/firestore';
+import { DEFAULT_POINTS, QUALIFIERS_60 } from '../../data/disciplines';
 import { buildSeedEvents } from '../../data/schedule.seed';
 import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
 import type { CompEvent, Competition, School } from '../../domain/types';
@@ -26,8 +27,8 @@ async function currentCode(): Promise<string> {
 export const DEFAULT_COMP: Omit<Competition, 'id' | 'name' | 'date'> = {
   venue: '',
   status: 'setup',
-  scoring: { points: [3, 2, 1], relayMultiplier: 1 },
-  run60Qualifiers: 4,
+  scoring: { points: DEFAULT_POINTS, relayMultiplier: 1 },
+  run60Qualifiers: QUALIFIERS_60,
   publicNames: 'full',
   publicLive: true,
 };

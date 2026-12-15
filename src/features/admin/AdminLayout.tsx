@@ -26,7 +26,7 @@ export function useAdminCtx() {
 const NAV: [string, string][] = [
   ['/admin', 'מטה'],
   ['/admin/setup', 'הגדרות'],
-  ['/admin/judges', 'משגיחים'],
+  ['/admin/judges', 'שופטים'],
   ['/admin/log', 'יומן'],
   ['/admin/ceremony', 'טקס'],
   ['/admin/export', 'ייצוא'],
@@ -112,7 +112,7 @@ function AdminSignIn({ user }: { user: User | null }) {
   return (
     <Page title="כניסת מנהל" back="/">
       <form className="card space-y-4" onSubmit={signIn}>
-        {user?.isAnonymous && <p>המכשיר הזה מחובר כצוות שטח. כניסת מנהל תחליף את החיבור.</p>}
+        {user?.isAnonymous && <p>המכשיר הזה מחובר כשופט. כניסת מנהל תחליף את החיבור.</p>}
         <label className="block">
           <span className="mb-1 block">סיסמת מנהל</span>
           <input type="password" className="field" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
