@@ -1,5 +1,7 @@
 import { DISCIPLINES, HEAT_SIZE_60 } from '../data/disciplines';
+import { entryLabel } from './format';
 import { effectiveEntry } from './rank';
+import { categoryMismatch, type RosterIndex } from './roster';
 import type { CompEvent } from './types';
 
 export interface EntryWarning {
@@ -7,13 +9,11 @@ export interface EntryWarning {
   message: string;
 }
 
-/** Non-blocking warnings shown to the judge. */
-export function eventWarnings(ev: CompEvent): EntryWarning[] {
+/** Non-blocking warnings shown to the judge. Roster checks run only when there is a roster. */
+export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map()): EntryWarning[] {
   const out: EntryWarning[] = [];
   const [lo, hi] = DISCIPLINES[ev.discipline].plausible;
   const relay = ev.discipline === 'relay6x60';
-  const seenNames = new Set<string>();
-  const seenBibs = new Set<string>();
   const perHeat = new Map<number, number>();
   const seenLanes = new Set<string>();
 
@@ -27,33 +27,49 @@ export function eventWarnings(ev: CompEvent): EntryWarning[] {
       seenLanes.add(key);
     }
     if (relay) {
-      const runners = e.runners ?? [];
-      const girls = runners.slice(0, 3).filter(Boolean).length;
-      const boys = runners.slice(3, 6).filter(Boolean).length;
+      const filled = Array.from({ length: 6 }, (_, i) => !!(e.runners?.[i] || e.runnerBibs?.[i]));
+      const girls = filled.slice(0, 3).filter(Boolean).length;
+      const boys = filled.slice(3, 6).filter(Boolean).length;
       if (girls + boys > 0 && (girls !== 3 || boys !== 3)) out.push({ entryId: id, message: `בנבחרת צריך 3 בנות ו-3 בנים (יש ${girls} ו-${boys})` });
+      const bibs = (e.runnerBibs ?? []).filter(Boolean);
+      for (const b of new Set(bibs.filter((x, i) => bibs.indexOf(x) !== i))) out.push({ entryId: id, message: `מספר ${b} מופיע פעמיים בנבחרת` });
+      (e.runnerBibs ?? []).forEach((b, i) => {
+        const hit = b ? roster.get(b) : undefined;
+        if (hit && e.schoolId && hit.schoolId !== e.schoolId) out.push({ entryId: id, message: `מספר ${b} (${hit.athlete.name}) רשום בבית ספר אחר` });
+        if (hit?.athlete.gender && hit.athlete.gender !== (i < 3 ? 'girls' : 'boys')) out.push({ entryId: id, message: `מספר ${b} (${hit.athlete.name}) רשום כ${i < 3 ? 'בן, בשדה של בת' : 'בת, בשדה של בן'}` });
+      });
       continue;
     }
-    const name = e.name.trim().replace(/\s+/g, ' ');
-    if (!name) out.push({ entryId: id, message: 'חסר שם' });
-    else {
-      const key = `${name}|${e.schoolId}`;
-      if (seenNames.has(key)) out.push({ entryId: id, message: 'שם כפול באותו בית ספר' });
-      seenNames.add(key);
-    }
-    const bib = e.bib?.trim();
-    if (!bib) out.push({ entryId: id, message: 'חסר מספר חזה' });
-    else {
-      if (seenBibs.has(bib)) out.push({ entryId: id, message: `מספר חזה ${bib} מופיע פעמיים` });
-      seenBibs.add(bib);
-    }
+    const hit = e.bib ? roster.get(e.bib) : undefined;
+    if (e.review) out.push({ entryId: id, message: hit ? `לבדיקת המטה: ברשימה המספר של ${hit.athlete.name}` : 'לבדיקת המטה: ילד אחר עם המספר הזה' });
+    else if (hit && (hit.athlete.name !== e.name || hit.schoolId !== e.schoolId)) out.push({ entryId: id, message: `שונה מרשימת המתחרים: שם המספר של ${hit.athlete.name}` });
+    else if (e.bib && !hit && roster.size) out.push({ entryId: id, message: 'לא ברשימת המתחרים' });
+    const other = hit && !e.review ? categoryMismatch(hit.athlete, ev) : null;
+    if (other) out.push({ entryId: id, message: `ברשימה: ${other}. המקצה הוא לקטגוריה אחרת` });
     if (ev.discipline === 'run60' && ev.round === 'heats' && e.heat) perHeat.set(e.heat, (perHeat.get(e.heat) ?? 0) + 1);
   }
   for (const [heat, n] of perHeat) if (n > HEAT_SIZE_60) out.push({ entryId: null, message: `מקצה ${heat}: ${n} רצים (המותר ${HEAT_SIZE_60})` });
   return out;
 }
 
-/** Problems that block submitting: too many entries from one school. */
+/** Problems that block submitting: a child without a bib, the same bib twice, too many entries from one school. */
 export function blockingProblems(ev: CompEvent, schoolName: Map<string, string>): string[] {
+  return [...bibProblems(ev), ...schoolLimitProblems(ev, schoolName)];
+}
+
+function bibProblems(ev: CompEvent): string[] {
+  if (ev.discipline === 'relay6x60') return [];
+  const out: string[] = [];
+  const count = new Map<string, number>();
+  for (const e of Object.values(ev.entries)) {
+    if (e.bib) count.set(e.bib, (count.get(e.bib) ?? 0) + 1);
+    else out.push(`חסר מספר חזה: ${entryLabel(e)}`);
+  }
+  for (const [bib, n] of count) if (n > 1) out.push(`מספר חזה ${bib} רשום ${n === 2 ? 'פעמיים' : `${n} פעמים`} במקצה. מחקו את השורה המיותרת`);
+  return out;
+}
+
+function schoolLimitProblems(ev: CompEvent, schoolName: Map<string, string>): string[] {
   if (!ev.maxPerSchool) return [];
   const perSchool = new Map<string, number>();
   for (const e of Object.values(ev.entries)) if (e.schoolId) perSchool.set(e.schoolId, (perSchool.get(e.schoolId) ?? 0) + 1);
@@ -72,7 +88,7 @@ export function missingResults(ev: CompEvent, schoolName: Map<string, string>): 
     .sort((a, b) => (a.heat ?? 0) - (b.heat ?? 0) || (a.lane ?? 0) - (b.lane ?? 0));
   if (!missing.length) return [];
   const label = (e: (typeof missing)[number]) =>
-    ev.discipline === 'relay6x60' ? (schoolName.get(e.schoolId) ?? '?') : [e.bib && `#${e.bib}`, e.name].filter(Boolean).join(' ') || 'שורה ריקה';
+    ev.discipline === 'relay6x60' ? (schoolName.get(e.schoolId) ?? '?') : entryLabel(e);
   const names = missing.slice(0, 6).map(label).join(', ') + (missing.length > 6 ? ` ועוד ${missing.length - 6}` : '');
   return [`חסרה תוצאה ל-${missing.length}: ${names}. רשמו תוצאה, סמנו "לא התחיל", או מחקו שורה ריקה.`];
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DISCIPLINES, eventTitle, categoryLabel } from '../../data/disciplines';
+import { DISCIPLINES, eventTitle, isRelay, categoryLabel } from '../../data/disciplines';
 import { formatResult, STATUS_LABEL } from '../../domain/format';
 import { describeAudit } from '../../domain/auditLog';
 import { hjHistory } from '../../domain/highJump';
@@ -49,7 +49,7 @@ export default function ExportPage() {
           const school = schoolName.get(x.entry.schoolId) ?? '?';
           const row = {
             event: eventTitle(e), cat: categoryLabel(e), place: x.unresolvedTie ? 'שוויון' : x.place ?? '',
-            bib: x.entry.bib ?? '',
+            bib: isRelay(e) ? (x.entry.runnerBibs ?? []).filter(Boolean).join(', ') : Number(x.entry.bib) || x.entry.bib || '',
             name: e.discipline === 'relay6x60' ? `${school}${x.entry.name ? ` (${x.entry.name})` : ''}` : x.entry.name,
             school, result: formatResult(e.measure, x.result),
             attempts: x.entry.hj ? hjHistory(x.entry.hj) : x.entry.attempts?.map((a) => (a === null ? '-' : a === 'X' ? 'X' : formatResult('distance', a).replace(" מ'", ''))).join(' | ') ?? '',

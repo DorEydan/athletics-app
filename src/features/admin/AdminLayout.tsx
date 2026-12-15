@@ -1,19 +1,21 @@
 import { NavLink, Outlet, useOutletContext } from 'react-router';
 import type { User } from 'firebase/auth';
+import { rosterIndex, type RosterIndex } from '../../domain/roster';
 import type { CompEvent, Competition, School } from '../../domain/types';
 import { isAdminUser, logOut, signInOwner, useUser } from '../../firebase/auth';
 import { USE_EMULATORS } from '../../firebase/init';
-import { useActiveCompId, useCompetition, useEvents, useSchools, type Actor } from '../../firebase/db';
+import { useActiveCompId, useCompetition, useEvents, useRosters, useSchools, type Actor } from '../../firebase/db';
 import { ErrorBox, Loading, Page } from '../../components/ui';
 import { OutboxBanner, SyncBadge } from '../../components/SyncStatus';
 import { usePublisher, type PublisherState } from './Publisher';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 export interface AdminCtx {
   compId: string | null;
   comp: Competition | null;
   events: CompEvent[];
   schools: School[];
+  roster: RosterIndex;
   actor: Actor;
   publisher: PublisherState;
   user: User;
@@ -26,6 +28,7 @@ export function useAdminCtx() {
 const NAV: [string, string][] = [
   ['/admin', 'מטה'],
   ['/admin/setup', 'הגדרות'],
+  ['/admin/athletes', 'מתחרים'],
   ['/admin/judges', 'שופטים'],
   ['/admin/log', 'יומן'],
   ['/admin/ceremony', 'טקס'],
@@ -46,11 +49,13 @@ function AdminShell({ user }: { user: User }) {
   const comp = useCompetition(compId);
   const events = useEvents(compId);
   const schools = useSchools(compId);
+  const rosters = useRosters(compId);
+  const roster = useMemo(() => rosterIndex(rosters.data), [rosters.data]);
   const publisher = usePublisher(compId, comp, events, schools);
 
   if (active.loading) return <Loading />;
   const ctx: AdminCtx = {
-    compId, comp: comp.data, events: events.data, schools: schools.data,
+    compId, comp: comp.data, events: events.data, schools: schools.data, roster,
     actor: { uid: user.uid, name: 'מנהל' }, publisher, user,
   };
 

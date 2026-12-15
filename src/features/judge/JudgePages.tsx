@@ -1,9 +1,10 @@
 import { Link, Navigate, Outlet, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { useMemo } from 'react';
 import { eventTitle, LANE_STATIONS, STATION_ORDER, STATIONS } from '../../data/disciplines';
+import { rosterIndex, type RosterIndex } from '../../domain/roster';
 import type { Competition, School, Station } from '../../domain/types';
 import { useUser } from '../../firebase/auth';
-import { paths, useCompetition, useDocData, useEvents, useSchools, type Actor } from '../../firebase/db';
+import { paths, useCompetition, useDocData, useEvents, useRosters, useSchools, type Actor } from '../../firebase/db';
 import { ErrorBox, Loading, Page, StatusChip } from '../../components/ui';
 import { InAppBrowserBanner, OutboxBanner, SyncBadge } from '../../components/SyncStatus';
 import { EventEntry } from './EventEntry';
@@ -17,6 +18,9 @@ interface JudgeDoc {
 export interface JudgeCtx {
   comp: Competition;
   schools: School[];
+  roster: RosterIndex;
+  /** Still waiting for the first answer about the roster. */
+  rosterLoading: boolean;
   actor: Actor;
 }
 
@@ -31,6 +35,8 @@ export function JudgeLayout() {
   const compId = judge.data?.compId ?? null;
   const comp = useCompetition(compId);
   const schools = useSchools(compId);
+  const rosters = useRosters(compId);
+  const roster = useMemo(() => rosterIndex(rosters.data), [rosters.data]);
 
   if (user === undefined || (user && judge.loading)) return <Loading />;
   if (!user || !judge.data) return <Navigate to="/join" replace />;
@@ -46,7 +52,7 @@ export function JudgeLayout() {
   }
   if (comp.loading || !comp.data) return <Loading />;
 
-  const ctx: JudgeCtx = { comp: comp.data, schools: schools.data, actor: { uid: user.uid, name: judge.data.name } };
+  const ctx: JudgeCtx = { comp: comp.data, schools: schools.data, roster, rosterLoading: rosters.loading || (rosters.fromCache && !rosters.data.length), actor: { uid: user.uid, name: judge.data.name } };
   return (
     <>
       <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 border-b-2 border-slate-200 bg-white px-3 py-2">
@@ -71,6 +77,7 @@ export function StationPicker() {
   if (station && STATION_ORDER.includes(station)) return <StationEvents station={station} />;
   return (
     <Page title="בחר תחנה">
+      <RosterStatus />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {STATION_ORDER.map((s) => (
           <Link key={s} to={`/judge?s=${s}`} className="card text-xl font-bold active:bg-brand-soft">
@@ -80,6 +87,15 @@ export function StationPicker() {
       </div>
     </Page>
   );
+}
+
+/** Before walking to the station: is the whole list of athletes on this phone? */
+function RosterStatus() {
+  const { schools, roster, rosterLoading } = useJudgeCtx();
+  if (rosterLoading) return <p role="status" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-amber-950">טוען את רשימת המתחרים. חכו ליד הרשת עד שהיא תיטען.</p>;
+  const withList = new Set([...roster.values()].map((h) => h.schoolId)).size;
+  if (!roster.size) return <p className="mb-3 rounded-lg bg-slate-100 px-3 py-2">אין עדיין רשימת מתחרים. אפשר לעבוד, ולהקליד שם ובית ספר ביד.</p>;
+  return <p role="status" className="mb-3 rounded-lg bg-green-50 px-3 py-2 text-green-900">✔ רשימת המתחרים בטלפון: {roster.size} ילדים, {withList} מתוך {schools.length} בתי ספר.</p>;
 }
 
 function StationEvents({ station }: { station: Station }) {
@@ -123,7 +139,7 @@ function NoAccess() {
 export function JudgeEventPage() {
   const { id } = useParams();
   const [sp] = useSearchParams();
-  const { comp, schools, actor } = useJudgeCtx();
+  const { comp, schools, roster, actor } = useJudgeCtx();
   // the station keeps the heats and their final loaded together
   const events = useEvents(comp.id, sp.get('s') as Station | null);
   const event = events.data.find((e) => e.id === id);
@@ -131,7 +147,7 @@ export function JudgeEventPage() {
   if (!event) return <Loading />;
   return (
     <Page title={eventTitle(event)} back={`/judge?s=${event.station}`}>
-      <EventEntry key={event.id} comp={comp} event={event} allEvents={events.data} schools={schools} actor={actor} isAdmin={false} />
+      <EventEntry key={event.id} comp={comp} event={event} allEvents={events.data} schools={schools} roster={roster} actor={actor} isAdmin={false} />
     </Page>
   );
 }

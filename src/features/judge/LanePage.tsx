@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { eventTitle, usesMinutes } from '../../data/disciplines';
-import { formatResult, STATUS_LABEL } from '../../domain/format';
+import { entryLabel, formatResult, STATUS_LABEL } from '../../domain/format';
 import { parseSprintTime, parseTimeParts } from '../../domain/parse';
 import type { CompEvent, Entry, Station } from '../../domain/types';
 import { setEventStatus, useEvents, writeEntry } from '../../firebase/db';
@@ -88,19 +88,20 @@ export function LanePage() {
           {saveError && <ErrorBox>{saveError}</ErrorBox>}
           {saved && !saveError && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
           <TimeCard
-            key={run.key}
+            // another child on this row: a time typed for the previous one must not stay
+            key={`${run.key}/${run.entry.bib ?? ''}`}
             focus={!!saved}
             run={run}
             school={schools.find((s) => s.id === run.entry.schoolId)?.name ?? '?'}
             onFocus={() => picked !== run.key && setPicked(run.key)}
             onSave={(result, status) => {
               const { event, entryId, entry } = run;
+              const who = entry.bib ? entryLabel(entry) : (schools.find((s) => s.id === entry.schoolId)?.name ?? entryLabel(entry));
               if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(() => {});
               writeEntry(comp.id, event.id, entryId, status ? { status, result: null } : { result, status: 'ok' }, actor, {
-                before: entry, label: `${entry.name || 'ללא שם'} – ${eventTitle(event)}`, clearTiebreak: !!entry.tiebreak,
-              }).catch(() => setSaveError(`לא נשמר: ${entry.bib ? `#${entry.bib} ` : ''}${entry.name}. בדקו את החיבור או פנו למטה.`));
+                before: entry, label: `${who} – ${eventTitle(event)}`, clearTiebreak: !!entry.tiebreak,
+              }).catch(() => setSaveError(`לא נשמר: ${who}. בדקו את החיבור או פנו למטה.`));
               setSaveError(null);
-              const who = entry.bib ? `#${entry.bib} ${entry.name}` : entry.name;
               setSaved(`${who} – ${status ? STATUS_LABEL[status] : formatResult('time', result)}`);
               setPicked(runs.slice(index + 1).find(isOpen)?.key ?? run.key);
             }}
@@ -136,11 +137,9 @@ function TimeCard({ run, school, onSave, onFocus, focus }: {
   return (
     <form className="card space-y-3 text-center" onSubmit={submit} onFocus={onFocus}>
       <div className="text-slate-600">{eventTitle(run.event)}{run.entry.heat ? ` · מקצה ${run.entry.heat}` : ''}</div>
-      <div className="text-3xl font-bold">
-        {run.entry.bib && <span className="text-brand">#{run.entry.bib} </span>}
-        {run.entry.name || school}
-      </div>
-      <div className="text-lg">{school}</div>
+      {run.entry.bib && <div className="text-6xl font-bold leading-none text-brand tabular-nums">{run.entry.bib}</div>}
+      <div className="text-2xl font-bold">{run.entry.name || school}</div>
+      {run.entry.name && <div className="text-lg">{school}</div>}
       {run.entry.result !== null && <div className="font-semibold text-green-800">רשום: {formatResult('time', run.entry.result)}</div>}
       {run.entry.status !== 'ok' && <div className="font-semibold text-amber-800">{STATUS_LABEL[run.entry.status]}</div>}
       <div className="flex items-center justify-center gap-1" dir="ltr">

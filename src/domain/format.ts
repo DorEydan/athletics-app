@@ -25,6 +25,11 @@ export const STATUS_LABEL: Record<EntryStatus, string> = {
   NM: 'ללא תוצאה',
 };
 
+/** "#214 יוסי כהן": the bib comes first, the name may be missing. */
+export function entryLabel(e: Pick<Entry, 'bib' | 'name'>): string {
+  return [e.bib && `#${e.bib}`, e.name.trim()].filter(Boolean).join(' ') || 'שורה ריקה';
+}
+
 /** "דנה כהן" -> "דנה כ." */
 export function initialName(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);

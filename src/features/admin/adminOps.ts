@@ -1,15 +1,16 @@
 import {
-  addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  addDoc, collection, FieldPath, runTransaction, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
   type DocumentReference,
 } from 'firebase/firestore';
 import { DEFAULT_POINTS, QUALIFIERS_60 } from '../../data/disciplines';
 import { buildSeedEvents } from '../../data/schedule.seed';
 import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
-import type { CompEvent, Competition, School } from '../../domain/types';
+import type { Athlete, CompEvent, Competition, Entry, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
 import { getFbAuth } from '../../firebase/auth';
 import { DEFAULT_FIELD_CODE, newId, normalizeCode, paths } from '../../firebase/db';
 import type { AuditRecord } from '../../domain/auditLog';
+import { normalizeBib } from '../../domain/roster';
 
 /** Every owner action is written to the same audit log as results. */
 function logAdmin(compId: string, action: string, after: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
@@ -90,15 +91,75 @@ export async function saveSchools(compId: string, names: string[], existing: Sch
 }
 
 export async function updateSchool(compId: string, id: string, data: Partial<School>) {
-  await updateDoc(doc(getDb(), `${paths.schools(compId)}/${id}`), data);
+  const clean = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : v]));
+  await updateDoc(doc(getDb(), `${paths.schools(compId)}/${id}`), clean);
   await logAdmin(compId, 'school', data);
 }
 
 export async function deleteSchool(compId: string, id: string, events: CompEvent[]) {
   const used = events.some((e) => Object.values(e.entries).some((x) => x.schoolId === id));
   if (used) throw new Error('לבית הספר יש תוצאות – אי אפשר למחוק. אפשר לשנות את השם.');
-  await deleteDoc(doc(getDb(), `${paths.schools(compId)}/${id}`));
+  const batch = writeBatch(getDb());
+  batch.delete(doc(getDb(), `${paths.schools(compId)}/${id}`));
+  batch.delete(doc(getDb(), `${paths.roster(compId)}/${id}`));
+  await batch.commit();
   await logAdmin(compId, 'schoolDelete', { schoolId: id });
+}
+
+/** Split bib numbers evenly: 100-199 for the first school, 200-299 for the second... */
+export async function assignRanges(compId: string, schools: School[]) {
+  const batch = writeBatch(getDb());
+  schools.forEach((s, i) => batch.update(doc(getDb(), `${paths.schools(compId)}/${s.id}`), { bibFrom: (i + 1) * 100, bibTo: (i + 1) * 100 + 99 }));
+  await batch.commit();
+  await logAdmin(compId, 'ranges', { count: schools.length });
+}
+
+/**
+ * Add or correct one child. `rows` = the rows that already carry this bib: a corrected name is copied
+ * there too, only where the old name still stands, and without touching results. Read again inside a
+ * transaction: a judge may have flagged, renumbered or deleted the row in the meantime. Needs a network.
+ */
+export async function saveAthlete(compId: string, schoolId: string, bib: string, athlete: Athlete, before: Athlete | null, rows: { event: CompEvent; entryId: string }[]) {
+  const db = getDb();
+  const changed = await runTransaction(db, async (tx) => {
+    const rename = before && before.name !== athlete.name ? rows : [];
+    const ids = [...new Set(rename.map((r) => r.event.id))];
+    const fresh = new Map<string, Record<string, Entry>>();
+    for (const id of ids) fresh.set(id, ((await tx.get(doc(db, paths.event(compId, id)))).data()?.entries ?? {}) as Record<string, Entry>);
+    let n = 0;
+    for (const id of ids) {
+      const upd: Record<string, unknown> = {};
+      for (const { entryId } of rename.filter((r) => r.event.id === id)) {
+        const entry = fresh.get(id)![entryId];
+        if (!entry) continue;
+        const slot = entry.runnerBibs?.indexOf(bib) ?? -1;
+        if (slot >= 0 && entry.runners?.[slot] === before!.name) {
+          const runners = entry.runners.map((r, i) => (i === slot ? athlete.name : r));
+          upd[`entries.${entryId}.runners`] = runners;
+          upd[`entries.${entryId}.name`] = runners.filter(Boolean).join(', ');
+          n += 1;
+        } else if (normalizeBib(entry.bib ?? '') === bib && !entry.review && entry.name === before!.name && entry.schoolId === schoolId) {
+          upd[`entries.${entryId}.name`] = athlete.name;
+          n += 1;
+        }
+      }
+      if (Object.keys(upd).length) tx.update(doc(db, paths.event(compId, id)), upd);
+    }
+    tx.set(doc(db, `${paths.roster(compId)}/${schoolId}`), { athletes: { [bib]: athlete } }, { mergeFields: [new FieldPath('athletes', bib)] });
+    return n;
+  });
+  await logAdmin(compId, 'athlete', { bib, ...athlete, schoolId, ...(changed ? { rows: changed } : {}) }, before ? { before: { ...before } } : {});
+}
+
+export async function saveAthletes(compId: string, schoolId: string, athletes: Record<string, Athlete>) {
+  const bibs = Object.keys(athletes);
+  await setDoc(doc(getDb(), `${paths.roster(compId)}/${schoolId}`), { athletes }, { mergeFields: bibs.map((b) => new FieldPath('athletes', b)) });
+  await logAdmin(compId, 'athletes', { schoolId, count: bibs.length });
+}
+
+export async function deleteAthlete(compId: string, schoolId: string, bib: string, before: Athlete) {
+  await updateDoc(doc(getDb(), `${paths.roster(compId)}/${schoolId}`), new FieldPath('athletes', bib), deleteField());
+  await logAdmin(compId, 'athleteDelete', { bib, name: before.name, schoolId });
 }
 
 export async function updateCompetition(compId: string, data: Partial<Competition>) {

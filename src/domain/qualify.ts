@@ -1,3 +1,4 @@
+import { compareBibs } from './roster';
 import type { CompEvent, Entry } from './types';
 
 export interface Qualifier {
@@ -18,7 +19,7 @@ export function selectQualifiers(heatEvents: CompEvent[], n: number): { qualifie
       if (e.status === 'ok' && e.result !== null) all.push({ sourceEventId: ev.id, sourceEntryId: id, entry: e, time: e.result });
     }
   }
-  all.sort((a, b) => a.time - b.time || a.entry.name.localeCompare(b.entry.name, 'he'));
+  all.sort((a, b) => a.time - b.time || compareBibs(a.entry.bib, b.entry.bib) || a.entry.name.localeCompare(b.entry.name, 'he'));
   if (all.length <= n) return { qualifiers: all, tieAtCutoff: false };
   const cutoff = all[n - 1].time;
   const qualifiers = all.filter((q, i) => i < n || q.time === cutoff);
@@ -52,10 +53,14 @@ export function planFinalEntries(
     const id = finalEntryId(q.sourceEntryId);
     keepIds.add(id);
     const existing = final.entries[id];
+    // someone else ran the final in this row: the final's time stays with who ran it
+    const otherRunner = !copyHeatTimes && existing && (existing.review || (existing.result !== null && existing.bib !== q.entry.bib));
+    const who = otherRunner ? existing : q.entry;
     set[id] = {
-      name: q.entry.name,
-      schoolId: q.entry.schoolId,
-      ...(q.entry.bib ? { bib: q.entry.bib } : {}),
+      name: who.name,
+      schoolId: who.schoolId,
+      ...(who.bib ? { bib: who.bib } : {}),
+      ...(who.review ? { review: who.review } : {}),
       // lanes follow qualifying order until HQ changes them
       lane: existing?.lane ?? freeLane(),
       result: copyHeatTimes ? q.time : (existing?.result ?? null),

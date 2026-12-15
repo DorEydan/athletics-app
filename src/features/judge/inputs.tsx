@@ -74,9 +74,9 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
   };
 }
 
-export function TextField({ value, onCommit, placeholder, label, className = '', inputMode, error, delay, result }: {
+export function TextField({ value, onCommit, placeholder, label, className = '', inputMode, error, delay, result, ariaLabel }: {
   value: string; onCommit: (v: string) => void; placeholder?: string; label?: string; className?: string;
-  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']; error?: string | null; delay?: number; result?: boolean;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']; error?: string | null; delay?: number; result?: boolean; ariaLabel?: string;
 }) {
   const d = useDraft(value, onCommit, delay);
   return (
@@ -87,6 +87,7 @@ export function TextField({ value, onCommit, placeholder, label, className = '',
         value={d.value}
         placeholder={placeholder}
         inputMode={inputMode}
+        aria-label={ariaLabel}
         autoComplete="off"
         enterKeyHint={result ? 'next' : undefined}
         data-result={result ? '' : undefined}
@@ -262,32 +263,5 @@ function AttemptInput({ value, onCommit, error, round }: { value: number | null;
       />
       {error && <span className="text-xs font-semibold text-red-700">{error}</span>}
     </>
-  );
-}
-
-/** Relay line-up, optional: 3 girls then 3 boys. */
-export function RunnersField({ runners, onCommit }: { runners: string[]; onCommit: (r: string[]) => void }) {
-  const list = Array.from({ length: 6 }, (_, i) => runners[i] ?? '');
-  // one array in the database: build each change on the latest local copy (see AttemptsField)
-  const latest = useRef(list);
-  const key = JSON.stringify(list);
-  useEffect(() => {
-    latest.current = JSON.parse(key);
-  }, [key]);
-  const set = (i: number, v: string) => {
-    const next = [...latest.current];
-    next[i] = v.trim();
-    latest.current = next;
-    onCommit(next);
-  };
-  return (
-    <details className="rounded-lg border-2 border-slate-200 p-2">
-      <summary className="cursor-pointer font-semibold">שמות הרצים (לא חובה) · {list.filter(Boolean).length}/6</summary>
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        {list.map((r, i) => (
-          <TextField key={i} label={i < 3 ? `בת ${i + 1}` : `בן ${i - 2}`} value={r} onCommit={(v) => set(i, v)} />
-        ))}
-      </div>
-    </details>
   );
 }

@@ -77,6 +77,23 @@ describe('admin', () => {
   });
 });
 
+describe('roster', () => {
+  const path = `competitions/${C}/roster/s1`;
+  const athletes = { athletes: { 214: { name: 'דנה', grade: 4, gender: 'girls' } } };
+  it('HQ writes it, a joined judge only reads it, the public sees nothing', async () => {
+    await assertSucceeds(setDoc(doc(admin(), path), athletes));
+    await assertSucceeds(getDoc(doc(judge(), path)));
+    await assertFails(setDoc(doc(judge(), path), athletes));
+    await assertFails(getDoc(doc(judge('blocked'), path)));
+    await assertFails(getDoc(doc(anon(), path)));
+  });
+  it('a judge registers by bib and flags a swapped child', async () => {
+    await assertSucceeds(updateDoc(doc(judge(), `competitions/${C}/events/e1`), {
+      'entries.x1': { name: 'דנה', bib: '214', schoolId: 's1', result: null, status: 'ok', review: 'swapped' }, updatedBy: 'j1', updatedAt: serverTimestamp(),
+    }));
+  });
+});
+
 describe('joining', () => {
   const join = (code: string, compId = C, extra = {}) => ({ name: 'משגיח חדש', code, compId, blocked: false, joinedAt: serverTimestamp(), ...extra });
 

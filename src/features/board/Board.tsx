@@ -117,7 +117,7 @@ function ShareBar({ data, events, ranking, suffix = '' }: { data: PublicPayload;
       ]);
       for (const e of events) {
         for (const r of e.rows) {
-          ws.addRow({ event: e.title, cat: categoryLabel(e), place: r.place ?? '', bib: r.bib, name: r.name, school: r.school, result: r.result, status: r.shared ? 'מקום משותף' : STATUS_LABEL[r.status], points: r.points });
+          ws.addRow({ event: e.title, cat: categoryLabel(e), place: r.place ?? '', bib: Number(r.bib) || r.bib, name: r.name, school: r.school, result: r.result, status: r.shared ? 'מקום משותף' : STATUS_LABEL[r.status], points: r.points });
         }
       }
       ws.autoFilter = { from: 'A1', to: 'I1' };
@@ -177,7 +177,7 @@ function SchoolsTab({ data }: { data: PublicPayload }) {
               {data.events.filter((e) => e.scored !== false).flatMap((e) => e.rows.filter((r) => r.schoolId === s.schoolId && r.place !== null).map((r, i) => (
                 <li key={`${e.eventId}-${i}`} className="flex gap-2">
                   <span className="w-8"><Place p={r.place} /></span>
-                  <span className="flex-1">{e.title}{r.name && ` · ${r.name}`}{r.shared && ' (מקום משותף)'}</span>
+                  <span className="flex-1">{e.title}{(r.bib || r.name) && ` · ${[r.bib, r.name].filter(Boolean).join(' ')}`}{r.shared && ' (מקום משותף)'}</span>
                   <span className="tabular-nums">{r.result}</span>
                   <span className="w-16 text-left font-bold tabular-nums">{r.points > 0 && `${r.points} נק'`}</span>
                 </li>
@@ -192,6 +192,7 @@ function SchoolsTab({ data }: { data: PublicPayload }) {
 }
 
 function EventCard({ e, highlight }: { e: PublicEvent; highlight?: string }) {
+  const withBibs = e.rows.some((r) => r.bib);
   return (
     <div className="card break-inside-avoid">
       <h3 className="mb-1 text-lg font-bold">{e.title}{e.scored === false && <span className="text-sm font-normal text-slate-500"> (לא מנוקד)</span>}</h3>
@@ -200,7 +201,8 @@ function EventCard({ e, highlight }: { e: PublicEvent; highlight?: string }) {
           {e.rows.map((r, i) => (
             <tr key={i} className={`border-t border-slate-300 ${highlight && (r.name + r.school).includes(highlight) ? 'bg-yellow-100' : ''}`}>
               <td className="w-10 py-1 text-center">{e.scored === false ? (r.place ?? '–') : <Place p={r.place} />}</td>
-              <td>{r.bib && <span className="text-sm text-slate-500">#{r.bib} </span>}{r.name || r.school}{r.shared && <span className="text-sm text-slate-600"> (משותף)</span>}</td>
+              {withBibs && <td className="w-14 text-lg font-bold text-brand tabular-nums print:text-black">{r.bib}</td>}
+              <td>{r.name || r.school}{r.shared && <span className="text-sm text-slate-600"> (משותף)</span>}</td>
               <td className="text-sm text-slate-600">{r.name ? r.school : ''}</td>
               <td className="text-left tabular-nums whitespace-nowrap">{r.status === 'ok' ? r.result : STATUS_LABEL[r.status]}</td>
             </tr>
@@ -292,6 +294,7 @@ function TvMode({ data }: { data: PublicPayload }) {
               {e.rows.filter((r) => r.place !== null && r.place <= 3).map((r, i) => (
                 <div key={i} className="flex gap-3">
                   <span>{medal(r.place)}</span>
+                  {r.bib && <span className="font-bold tabular-nums">{r.bib}</span>}
                   <span className="flex-1">{r.name || r.school}</span>
                   <span className="opacity-80">{r.name ? r.school : ''}</span>
                 </div>

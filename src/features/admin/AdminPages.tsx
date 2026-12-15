@@ -5,8 +5,10 @@ import { DEFAULT_POINTS, eventTitle, isRelay, STATION_ORDER, STATIONS } from '..
 import { formatResult } from '../../domain/format';
 import { describeAudit } from '../../domain/auditLog';
 import { parseStartList } from '../../domain/startList';
+import { hasRange, rangeProblem, type RosterIndex } from '../../domain/roster';
 import { rankEvent } from '../../domain/rank';
 import { computeStandings } from '../../domain/standings';
+import { blockingProblems } from '../../domain/validate';
 import type { CompEvent, PublicNames, School } from '../../domain/types';
 import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
 import { AuditTable } from './LogPage';
@@ -15,7 +17,7 @@ import { ErrorBox, Loading, Medal, Page, WarnBox } from '../../components/ui';
 import { EventEntry } from '../judge/EventEntry';
 import { useAdminCtx } from './AdminLayout';
 import {
-  activateCompetition, backupCompetition, createCompetition, deleteCompetitionData, deleteSchool, listAudit, listCompetitions,
+  activateCompetition, assignRanges, backupCompetition, createCompetition, deleteCompetitionData, deleteSchool, listAudit, listCompetitions,
   listJudges, readSecrets, restoreCompetition, setFieldCode, saveSchools, setJudgeBlocked, updateCompetition, updateEventMeta,
   updateSchool,
 } from './adminOps';
@@ -57,6 +59,10 @@ export function Dashboard() {
   const isToday = comp.status === 'live' && todayInIsrael() === comp.date;
   const overdue = isToday ? events.filter((e) => e.scheduledAt < now && (e.status === 'scheduled' || e.status === 'open')) : [];
   const ties = events.filter((e) => rankEvent(e, comp.scoring).blockingTie);
+  // two phones without a network can each add the same child after the other has finished the event
+  const names = new Map(schools.map((s) => [s.id, s.name]));
+  const broken = events.filter((e) => e.status === 'submitted' || e.status === 'locked').flatMap((e) => blockingProblems(e, names).map((text) => ({ e, text })));
+  const swapped = events.filter((e) => Object.values(e.entries).some((x) => x.review));
   const done = events.filter((e) => e.scored && (e.status === 'submitted' || e.status === 'locked')).length;
   const scoredTotal = events.filter((e) => e.scored).length;
 
@@ -86,6 +92,16 @@ export function Dashboard() {
       {ties.map((e) => (
         <WarnBox key={e.id}>
           ⚖️ שוויון לא מוכרע: <Link className="underline" to={`/admin/event/${e.id}`}>{eventTitle(e)}</Link>
+        </WarnBox>
+      ))}
+      {broken.map(({ e, text }) => (
+        <WarnBox key={`${e.id}-${text}`}>
+          ⚠️ <Link className="underline" to={`/admin/event/${e.id}`}>{eventTitle(e)}</Link> כבר הסתיים, אבל: {text}
+        </WarnBox>
+      ))}
+      {swapped.map((e) => (
+        <WarnBox key={e.id}>
+          🔎 שופט סימן "זה ילד אחר": <Link className="underline" to={`/admin/event/${e.id}`}>{eventTitle(e)}</Link>
         </WarnBox>
       ))}
       {warnings.filter((w) => !w.startsWith('שוויון')).map((w, i) => (
@@ -170,7 +186,7 @@ function EventCard({ e }: { e: CompEvent }) {
 
 export function EventAdminPage() {
   const { id } = useParams();
-  const { comp, events, schools, actor } = useAdminCtx();
+  const { comp, events, schools, roster, actor } = useAdminCtx();
   const event = events.find((e) => e.id === id);
   const [auditState, setAudit] = useState<{ eventId: string; lines: Awaited<ReturnType<typeof listAudit>> } | null>(null);
   const audit = auditState && auditState.eventId === id ? auditState.lines : null;
@@ -178,8 +194,8 @@ export function EventAdminPage() {
   if (!event) return <Loading />;
   return (
     <Page title={eventTitle(event)} back="/admin">
-      <StartList key={event.id} compId={comp.id} event={event} schools={schools} actor={actor} />
-      <EventEntry key={`entry-${event.id}`} comp={comp} event={event} allEvents={events} schools={schools} actor={actor} isAdmin />
+      <StartList key={event.id} compId={comp.id} event={event} schools={schools} roster={roster} actor={actor} />
+      <EventEntry key={`entry-${event.id}`} comp={comp} event={event} allEvents={events} schools={schools} roster={roster} actor={actor} isAdmin />
       <div className="card mt-6">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-lg font-bold">היסטוריית שינויים</h3>
@@ -194,11 +210,11 @@ export function EventAdminPage() {
 }
 
 /** HQ pastes the planned participants from Excel before the race. */
-function StartList({ compId, event, schools, actor }: { compId: string; event: CompEvent; schools: School[]; actor: Actor }) {
+function StartList({ compId, event, schools, roster, actor }: { compId: string; event: CompEvent; schools: School[]; roster: RosterIndex; actor: Actor }) {
   const [text, setText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const relay = isRelay(event);
-  const parsed = useMemo(() => parseStartList(text, schools, relay, Object.values(event.entries)), [text, schools, relay, event.entries]);
+  const parsed = useMemo(() => parseStartList(text, schools, relay, Object.values(event.entries), roster), [text, schools, relay, event.entries, roster]);
 
   const add = () => {
     addEntries(compId, event.id, parsed.rows, actor)
@@ -214,7 +230,7 @@ function StartList({ compId, event, schools, actor }: { compId: string; event: C
     <details className="card mb-4">
       <summary className="cursor-pointer text-lg font-bold">📋 טעינת רשימת זינוק מ-Excel</summary>
       <p className="my-2 text-sm text-slate-600">
-        {relay ? 'עמודות: בית ספר, מסלול.' : 'עמודות לפי הסדר: מספר חזה, שם, בית ספר, מקצה, מסלול (מקצה ומסלול לא חובה).'} מעתיקים מ-Excel ומדביקים כאן.
+        {relay ? 'עמודות: בית ספר, מסלול.' : 'מספיקה עמודה של מספרי חזה, ואחריה מקצה ומסלול אם צריך. השם ובית הספר מגיעים מרשימת המתחרים. אפשר גם רשימה מלאה: מספר חזה, שם, בית ספר, מקצה, מסלול.'} מעתיקים מ-Excel ומדביקים כאן.
       </p>
       <textarea className="field min-h-32" value={text} onChange={(e) => { setText(e.target.value); setMessage(null); }} />
       {parsed.errors.map((e) => <div key={e} className="text-sm font-semibold text-red-700">{e}</div>)}
@@ -261,12 +277,19 @@ function PointsFields({ points, onSave, onError }: { points: number[]; onSave: (
 }
 
 export function SetupPage() {
-  const { comp, events, schools } = useAdminCtx();
+  const { comp, events, schools, roster } = useAdminCtx();
   const [paste, setPaste] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   if (!comp) return <NoComp />;
   const run = (p: Promise<unknown>, ok = 'נשמר') => p.then(() => setMsg(ok)).catch((e) => setError(errText(e)));
+
+  /** Children already listed under the school keep their numbers: say how many fall outside the new range. */
+  const confirmRange = (s: School, from: number | undefined, to: number | undefined) => {
+    if (!from || !to) return true;
+    const out = [...roster.values()].filter((h) => h.schoolId === s.id && (Number(h.bib) < from || Number(h.bib) > to)).length;
+    return !out || window.confirm(`${out} מתחרים של ${s.name} נמצאים מחוץ לטווח ${from}–${to}. הם יישארו עם המספרים שלהם. לשמור את הטווח?`);
+  };
 
   return (
     <Page title="הגדרות תחרות">
@@ -312,12 +335,21 @@ export function SetupPage() {
 
       <section className="card mb-4">
         <h2 className="mb-2 text-xl font-bold">בתי ספר ({schools.length})</h2>
+        <p className="mb-3 text-slate-700">
+          לכל בית ספר: שם, שם קצר, וטווח מספרי החזה שלו (מ-, עד).
+          {schools.length > 0 && !schools.some(hasRange) && (
+            <button className="btn-secondary mr-2 min-h-10 text-base" onClick={() => run(assignRanges(comp.id, schools), 'המספרים חולקו. אפשר לשנות כל טווח')}>
+              חלק 100 מספרים לכל בית ספר
+            </button>
+          )}
+        </p>
         <ul className="mb-3 space-y-2">
           {schools.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-2">
               <input className="field flex-1" defaultValue={s.name} onBlur={(e) => e.target.value.trim() && e.target.value !== s.name && run(updateSchool(comp.id, s.id, { name: e.target.value.trim() }))} />
               <input className="field w-32" placeholder="שם קצר" defaultValue={s.shortName ?? ''} onBlur={(e) => changed(e.target.value.trim(), s.shortName) && run(updateSchool(comp.id, s.id, { shortName: e.target.value.trim() }))} />
-              <button className="btn-ghost text-red-700" onClick={() => window.confirm(`למחוק את ${s.name}?`) && run(deleteSchool(comp.id, s.id, events), 'נמחק')}>
+              <RangeFields school={s} schools={schools} onSave={(bibFrom, bibTo) => { setError(null); if (confirmRange(s, bibFrom, bibTo)) run(updateSchool(comp.id, s.id, { bibFrom, bibTo })); }} onError={(text) => { setMsg(null); setError(text); }} />
+              <button className="btn-ghost text-red-700" onClick={() => window.confirm(`למחוק את ${s.name}? גם רשימת המתחרים שלו תימחק.`) && run(deleteSchool(comp.id, s.id, events), 'נמחק')}>
                 🗑
               </button>
             </li>
@@ -373,6 +405,28 @@ export function SetupPage() {
         </div>
       </section>
     </Page>
+  );
+}
+
+/** A school's bib range. Saved when both ends are filled and fit, or both are empty. */
+function RangeFields({ school, schools, onSave, onError }: { school: School; schools: School[]; onSave: (from: number | undefined, to: number | undefined) => void; onError: (text: string) => void }) {
+  const [typed, setTyped] = useState<{ from?: string; to?: string }>({});
+  const from = typed.from ?? String(school.bibFrom ?? '');
+  const to = typed.to ?? String(school.bibTo ?? '');
+  const save = () => {
+    const a = from.trim() ? Number(from) : undefined;
+    const b = to.trim() ? Number(to) : undefined;
+    if ((a === undefined) !== (b === undefined) || (a === school.bibFrom && b === school.bibTo)) return;
+    const problem = a !== undefined && b !== undefined ? rangeProblem(school.id, a, b, schools) : null;
+    if (problem) return onError(`${school.name}: ${problem}. לא נשמר.`);
+    // the draft stays: the second field may be left before the first save comes back
+    onSave(a, b);
+  };
+  return (
+    <span className="flex items-center gap-1">
+      <input className="field w-20 px-1 text-center" inputMode="numeric" aria-label={`${school.name}: ממספר חזה`} placeholder="מ-" value={from} onChange={(e) => setTyped((t) => ({ ...t, from: e.target.value }))} onBlur={save} />
+      <input className="field w-20 px-1 text-center" inputMode="numeric" aria-label={`${school.name}: עד מספר חזה`} placeholder="עד" value={to} onChange={(e) => setTyped((t) => ({ ...t, to: e.target.value }))} onBlur={save} />
+    </span>
   );
 }
 
@@ -487,7 +541,8 @@ export function CeremonyPage() {
                   <li key={x.entryId} className="flex gap-2">
                     <Medal place={x.place} />
                     <span className="flex-1">
-                      {isRelay(e) ? (schoolName.get(x.entry.schoolId) ?? '?') : `${x.entry.name} · ${schoolName.get(x.entry.schoolId) ?? '?'}`}
+                      {!isRelay(e) && x.entry.bib && <b className="tabular-nums">{x.entry.bib} </b>}
+                      {isRelay(e) ? (schoolName.get(x.entry.schoolId) ?? '?') : [x.entry.name, schoolName.get(x.entry.schoolId) ?? '?'].filter(Boolean).join(' · ')}
                       {x.shared && <span className="text-slate-600"> (מקום משותף)</span>}
                     </span>
                     <span className="tabular-nums">{formatResult(e.measure, x.result)}</span>

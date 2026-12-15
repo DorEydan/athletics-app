@@ -197,9 +197,10 @@ describe('60m qualification', () => {
 });
 
 describe('warnings', () => {
-  it('flags implausible result, duplicate name, missing school and bib problems', () => {
-    const w = eventWarnings(ev({ entries: { a: e('A', 's1', 100, { bib: '1' }), b: e('A', 's1', 950, { bib: '1' }), c: e('C', '', 950) } }));
-    expect(w.map((x) => x.message)).toEqual(expect.arrayContaining(['תוצאה חריגה – לבדוק', 'שם כפול באותו בית ספר', 'חסר בית ספר', 'מספר חזה 1 מופיע פעמיים', 'חסר מספר חזה']));
+  it('flags implausible result and missing school; a missing or double bib blocks', () => {
+    const race = ev({ entries: { a: e('A', 's1', 100, { bib: '1' }), b: e('', 's1', 950, { bib: '1' }), c: e('C', '', 950) } });
+    expect(eventWarnings(race).map((x) => x.message).sort()).toEqual(['חסר בית ספר', 'תוצאה חריגה – לבדוק']);
+    expect(blockingProblems(race, new Map())).toEqual([expect.stringContaining('חסר מספר חזה: C'), expect.stringContaining('מספר חזה 1 רשום פעמיים')]);
   });
   it('more than 4 runners in a 60m heat', () => {
     const entries = Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`r${i}`, e(`R${i}`, 's1', null, { bib: String(i), heat: 1 })]));
@@ -211,7 +212,7 @@ describe('warnings', () => {
   });
   it('school limit blocks', () => {
     const names = new Map([['s1', 'אלמוג']]);
-    const three = { a: e('A', 's1', 7000), b: e('B', 's1', 7100), c: e('C', 's1', 7200) };
+    const three = { a: e('A', 's1', 7000, { bib: '1' }), b: e('B', 's1', 7100, { bib: '2' }), c: e('C', 's1', 7200, { bib: '3' }) };
     expect(blockingProblems(ev({ discipline: 'run350', maxPerSchool: 2, entries: three }), names)).toHaveLength(1);
     const two = { a: three.a, b: three.b };
     expect(blockingProblems(ev({ discipline: 'run350', maxPerSchool: 2, entries: two }), names)).toHaveLength(0);

@@ -17,8 +17,12 @@ export interface Entry {
   name: string;
   schoolId: string;
   bib?: string;
+  /** "swapped": the judge says another child wears this number. HQ checks it. */
+  review?: 'swapped';
   /** Relay only: 6 runner names, indexes 0–2 girls, 3–5 boys. `name` holds them joined. */
   runners?: string[];
+  /** Relay only: the runners' bibs, same order as `runners`. */
+  runnerBibs?: string[];
   /** High jump only: mark per height in cm. */
   hj?: HjCard;
   heat?: number;
@@ -65,6 +69,22 @@ export interface School {
   name: string;
   shortName?: string;
   order: number;
+  /** The school's bib numbers, both ends included. */
+  bibFrom?: number;
+  bibTo?: number;
+}
+
+export interface Athlete {
+  name: string;
+  grade?: Grade;
+  gender?: 'boys' | 'girls';
+}
+
+/** roster/{schoolId} */
+export interface RosterDoc {
+  id: string;
+  /** Keyed by bib. */
+  athletes: Record<string, Athlete>;
 }
 
 export interface Scoring {

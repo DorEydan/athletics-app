@@ -1,20 +1,24 @@
 import { useMemo, useState } from 'react';
 import { categoryLabel, eventTitle, TRACK_STATIONS, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
-import { formatResult, STATUS_LABEL } from '../../domain/format';
+import { entryLabel, formatResult, STATUS_LABEL } from '../../domain/format';
 import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank';
 import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
+import { matchBib, normalizeBib, type RosterIndex } from '../../domain/roster';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
 import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
+import { AddByBib } from './AddByBib';
 import { BarPicker, currentBar, HighJumpMarks } from './HighJump';
-import { AttemptsField, RunnersField, TextField, Time60Field, TimeMinSecField } from './inputs';
+import { RelayRunners } from './RelayRunners';
+import { AttemptsField, TextField, Time60Field, TimeMinSecField } from './inputs';
 
 interface Props {
   comp: Competition;
   event: CompEvent;
   allEvents: CompEvent[];
   schools: School[];
+  roster: RosterIndex;
   actor: Actor;
   isAdmin: boolean;
 }
@@ -24,7 +28,7 @@ function sortKey(id: string, e: Entry, localOrder: Map<string, number>): [number
   return [e.heat ?? 0, e.lane ?? 0, localOrder.get(id) ?? created, created];
 }
 
-export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: Props) {
+export function EventEntry({ comp, event, allEvents, schools, roster, actor, isAdmin }: Props) {
   const [drafts, setDrafts] = useState<string[]>([]);
   const [localOrder] = useState(() => new Map<string, number>());
   // rows already written from this screen: a late save must not re-create them with empty defaults
@@ -32,6 +36,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
   const [showTiebreak, setShowTiebreak] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const relay = isRelay(event);
   const locked = event.status === 'locked';
   const canEdit = isAdmin || !locked;
   const ranking = useMemo(() => rankEvent(event, comp.scoring), [event, comp.scoring]);
@@ -40,7 +45,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
     const tied = ranking.rows.filter((r) => r.unresolvedTie);
     return tied.filter((r) => r.place === tied[0].place);
   }, [ranking]);
-  const warnings = useMemo(() => eventWarnings(event), [event]);
+  const warnings = useMemo(() => eventWarnings(event, roster), [event, roster]);
   const schoolName = useMemo(() => new Map(schools.map((s) => [s.id, s.name])), [schools]);
   const tooMany = useMemo(() => blockingProblems(event, schoolName), [event, schoolName]);
   const missing = useMemo(() => missingResults(event, schoolName), [event, schoolName]);
@@ -72,7 +77,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
     if (isNew) full = { name: '', schoolId: '', result: null, status: 'ok', ...patch };
     // a refused automatic "open" (someone already submitted) is harmless: the result is a separate write
     if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(() => {});
-    const label = `${(full.name ?? existing?.name) || 'ללא שם'} – ${eventTitle(event)}`;
+    const label = `${relay ? (schoolName.get(full.schoolId ?? existing?.schoolId ?? '') ?? 'נבחרת') : entryLabel({ name: full.name ?? existing?.name ?? '', bib: full.bib ?? existing?.bib })} – ${eventTitle(event)}`;
     writeEntry(comp.id, event.id, entryId, full, actor, { before: existing ?? null, isNew, label, clearTiebreak: resultChanged && !!existing?.tiebreak }).catch(fail);
   };
 
@@ -80,15 +85,14 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
     const id = newId();
     localOrder.set(id, Date.now());
     setDrafts((d) => [...d, id]);
-    window.setTimeout(() => document.getElementById(`row-${id}`)?.querySelector('input')?.focus(), 50);
   };
 
   const finish = () => {
     if (ranking.blockingTie || blocking.length) return;
     const n = ranking.rows.filter((r) => r.place !== null).length;
-    const podium = ranking.rows.filter((r) => r.place !== null && r.place <= 3).map((r) => `${r.place}. ${(!isRelay(event) && r.entry.name) || schoolName.get(r.entry.schoolId) || '?'}`).join('\n');
+    const podium = ranking.rows.filter((r) => r.place !== null && r.place <= 3).map((r) => `${r.place}. ${isRelay(event) ? (schoolName.get(r.entry.schoolId) ?? '?') : entryLabel(r.entry)}`).join('\n');
     const warn = warnings.length
-      ? `\n\n⚠️ לבדוק לפני סיום:\n${warnings.slice(0, 5).map((w) => `• ${(w.entryId && event.entries[w.entryId]?.name) || ''} ${w.message}`.trim()).join('\n')}${warnings.length > 5 ? `\n…ועוד ${warnings.length - 5}` : ''}`
+      ? `\n\n⚠️ לבדוק לפני סיום:\n${warnings.slice(0, 5).map((w) => `• ${w.entryId && event.entries[w.entryId] ? `${entryLabel(event.entries[w.entryId])}: ` : ''}${w.message}`).join('\n')}${warnings.length > 5 ? `\n…ועוד ${warnings.length - 5}` : ''}`
       : '';
     if (window.confirm(`לסיים את המקצה?\n${n} מתחרים עם תוצאה.\n\n${podium}${warn}`)) {
       setEventStatus(comp.id, event.id, 'submitted', actor).catch(fail);
@@ -106,17 +110,19 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
     const { qualifiers, tieAtCutoff } = selectQualifiers(heatsOfCategory, comp.run60Qualifiers);
     if (!qualifiers.length) return setError('אין זמנים במוקדמות');
     const plan = planFinalEntries(finalEvent, qualifiers, copyHeatTimes);
-    let msg = `${qualifiers.length} עולים לגמר:\n` + qualifiers.map((q, i) => `${i + 1}. ${q.entry.name} (${schoolName.get(q.entry.schoolId) ?? '?'}) ${formatResult('time', q.time)}`).join('\n');
+    let msg = `${qualifiers.length} עולים לגמר:\n` + qualifiers.map((q, i) => `${i + 1}. ${entryLabel(q.entry)} (${schoolName.get(q.entry.schoolId) ?? '?'}) ${formatResult('time', q.time)}`).join('\n');
     if (tieAtCutoff) msg += `\n\n⚠️ שוויון על המקום האחרון – כולם עלו. אפשר להסיר ידנית בגמר.`;
-    if (copyHeatTimes) msg += `\n\nהגמר יקבל את זמני המוקדמות ויסומן כהוגש.`;
+    // ranking by heat times closes the final at once, so it has to pass the same checks as "finish"
+    const ranked = { ...finalEvent, entries: { ...Object.fromEntries(Object.entries(finalEvent.entries).filter(([id]) => !plan.remove.includes(id))), ...plan.set } };
+    const open = copyHeatTimes ? [...(rankEvent(ranked, comp.scoring).blockingTie ? ['יש שוויון שצריך להכריע'] : []), ...blockingProblems(ranked, schoolName), ...missingResults(ranked, schoolName)] : [];
+    if (copyHeatTimes) msg += open.length ? `\n\nהגמר יקבל את זמני המוקדמות, אבל יישאר פתוח:\n${open.join('\n')}\nתקנו בגמר ולחצו "סיים מקצה".` : `\n\nהגמר יקבל את זמני המוקדמות ויסומן כהוגש.`;
     if (plan.hasExistingResults && !copyHeatTimes) msg += `\n\n⚠️ בגמר כבר יש תוצאות. תוצאות של מי שעדיין עולה יישמרו.`;
     if (!window.confirm(msg)) return;
     if (plan.hasExistingResults && !window.confirm('אישור שני: לעדכן את רשימת הגמר?')) return;
-    applyFinalPlan(comp.id, finalEvent.id, plan, actor, copyHeatTimes).catch(fail);
+    applyFinalPlan(comp.id, finalEvent.id, plan, actor, { copyTimes: copyHeatTimes, submit: copyHeatTimes && !open.length }).catch(fail);
   };
 
   const isTrack = TRACK_STATIONS.includes(event.station);
-  const relay = isRelay(event);
 
   return (
     <div>
@@ -185,6 +191,20 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         <WarnBox key={i}>{w.message}</WarnBox>
       ))}
 
+      {canEdit && !relay && event.status !== 'submitted' && event.status !== 'locked' && (
+        <AddByBib
+          event={event}
+          schools={schools}
+          roster={roster}
+          onAdd={(row) => {
+            const id = newId();
+            localOrder.set(id, Date.now());
+            save(id, row, false);
+            return () => deleteEntry(comp.id, event.id, id, { result: null, status: 'ok', ...row }, actor).catch(fail);
+          }}
+        />
+      )}
+
       <div className="space-y-3">
         {ids.map((id, i) => {
           const heat = event.entries[id]?.heat;
@@ -198,6 +218,8 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
             entry={event.entries[id]}
             ranked={rowById.get(id)}
             schools={schools}
+            roster={roster}
+            isAdmin={isAdmin}
             disabled={!canEdit}
             showHeatLane={isTrack}
             bar={bar}
@@ -206,7 +228,7 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
             onDelete={() => {
               const e = event.entries[id];
               if (!e) return setDrafts((d) => d.filter((x) => x !== id));
-              if (window.confirm(`למחוק את ${e.name || 'השורה'}?`)) deleteEntry(comp.id, event.id, id, e, actor).catch(fail);
+              if (window.confirm(`למחוק את ${relay ? (schoolName.get(e.schoolId) ?? 'השורה') : entryLabel(e)}?`)) deleteEntry(comp.id, event.id, id, e, actor).catch(fail);
             }}
           />
           </div>
@@ -214,9 +236,9 @@ export function EventEntry({ comp, event, allEvents, schools, actor, isAdmin }: 
         })}
       </div>
 
-      {canEdit && (
+      {canEdit && relay && (
         <button className="btn-secondary mt-3 w-full" onClick={addRow}>
-          ➕ {relay ? 'נבחרת' : 'מתחרה'}
+          ➕ נבחרת
         </button>
       )}
 
@@ -317,7 +339,7 @@ function LivePodium({ rows, measure, schoolName, relay }: { rows: RankedRow[]; m
           <li key={r.entryId} className="flex items-center gap-2 text-lg">
             <Medal place={r.unresolvedTie ? null : r.place} />
             <span className="flex-1 font-semibold">
-              {relay ? (schoolName.get(r.entry.schoolId) ?? '?') : r.entry.name || '—'}
+              {relay ? (schoolName.get(r.entry.schoolId) ?? '?') : entryLabel(r.entry)}
               {!relay && <span className="font-normal text-slate-600"> · {schoolName.get(r.entry.schoolId) ?? '?'}</span>}
               {r.unresolvedTie && <span className="text-amber-700"> (שוויון)</span>}
               {r.shared && <span className="font-normal text-slate-600"> (מקום משותף)</span>}
@@ -332,8 +354,8 @@ function LivePodium({ rows, measure, schoolName, relay }: { rows: RankedRow[]; m
   );
 }
 
-function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, bar, warnings, onSave, onDelete }: {
-  id: string; event: CompEvent; entry: Entry | undefined; ranked: RankedRow | undefined; schools: School[];
+function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled, showHeatLane, bar, warnings, onSave, onDelete }: {
+  id: string; event: CompEvent; entry: Entry | undefined; ranked: RankedRow | undefined; schools: School[]; roster: RosterIndex; isAdmin: boolean;
   disabled: boolean; showHeatLane: boolean; bar: number; warnings: string[];
   onSave: (patch: EntryPatch, resultChanged: boolean) => void; onDelete: () => void;
 }) {
@@ -345,9 +367,32 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
   const [pickSchool, setPickSchool] = useState(false);
   const school = schools.find((s) => s.id === e.schoolId);
   // rows prepared by HQ (or already filled) show one summary line; details open on demand
-  const complete = !!entry && !!school && (relay || !!e.name.trim());
+  const complete = !!entry && !!school && (relay || !!e.bib);
   const [editing, setEditing] = useState(!complete);
   const compact = complete && !editing && !disabled;
+  const hit = e.bib ? roster.get(e.bib) : undefined;
+  // the name is the roster's: nothing to type, unless the judge says it is another child
+  const listed = !!hit && !e.review && hit.athlete.name === e.name && hit.schoolId === e.schoolId;
+  const differs = !!hit && !listed;
+  const [bibError, setBibError] = useState<string | null>(null);
+  const [bibReset, setBibReset] = useState(0);
+  const takeFromRoster = (bib: string) => {
+    const m = matchBib(bib, roster, schools);
+    if (m.kind === 'listed') return onSave({ bib, name: m.hit.athlete.name, schoolId: m.hit.schoolId, review: undefined }, false);
+    // the name that came with the old number does not belong to the new one
+    onSave({ bib, ...(listed ? { name: '' } : {}), ...(m.kind === 'range' ? { schoolId: m.schoolId } : {}), ...(e.review ? { review: undefined } : {}) }, false);
+  };
+  const setBib = (text: string) => {
+    const bib = normalizeBib(text);
+    if (!bib) return setBibError('צריך מספר חזה');
+    if (Object.entries(event.entries).some(([other, x]) => other !== id && x.bib === bib)) return setBibError(`${bib} כבר רשום`);
+    setBibError(null);
+    if (bib === e.bib) return;
+    // this row may already hold a result: say whose it becomes before changing the number
+    const next = roster.get(bib)?.athlete.name ?? 'לא ברשימה';
+    if (e.bib && !window.confirm(`להחליף את המספר ${entryLabel(e)} ל-${bib} (${next})?\nהתוצאה שבשורה תהיה של ${bib}.`)) return setBibReset((n) => n + 1);
+    takeFromRoster(bib);
+  };
   const setResult = (v: number | null) => onSave({ result: v }, true);
   const setAttempts = (a: Attempt[]) => {
     const { result } = deriveFieldResult(a, event.attemptsCount ?? 2);
@@ -359,14 +404,12 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
       {compact ? (
         <div className="flex items-center gap-2">
           {ranked && ranked.place !== null && <div className="text-2xl"><Medal place={ranked.unresolvedTie ? null : ranked.place} /></div>}
+          {!relay && <div className="min-w-14 text-3xl font-bold text-brand tabular-nums">{e.bib}</div>}
           <div className="flex-1">
-            <div className="text-xl font-bold">
-              {!relay && e.bib && <span className="text-brand">#{e.bib} </span>}
-              {relay ? school?.name : e.name}
-            </div>
+            <div className="text-xl font-bold">{relay ? school?.name : e.name || <span className="font-normal text-slate-600">בלי שם</span>}</div>
             <div className="text-slate-600">
               {!relay && school?.name}
-              {showHeatLane && (e.heat || (showLane && e.lane)) && <span>{!relay && ' · '}{e.heat ? `מקצה ${e.heat} ` : ''}{showLane && e.lane ? `מסלול ${e.lane}` : ''}</span>}
+              {showHeatLane && (e.heat || (showLane && e.lane)) && <span>{!relay && ' · '}{showLane && e.lane ? <b className="text-slate-900">מסלול {e.lane}</b> : `מקצה ${e.heat}`}</span>}
             </div>
           </div>
           <button type="button" className="btn-ghost min-h-10 px-3 text-base" onClick={() => setEditing(true)}>
@@ -381,8 +424,16 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
           <div className="flex-1 pt-3 text-xl font-bold">{school?.name ?? 'בחרו בית ספר'}</div>
         ) : (
           <>
-            <TextField className="w-20" label="חזה" inputMode="numeric" value={e.bib ?? ''} onCommit={(v) => onSave({ bib: v.trim() || undefined }, false)} />
-            <TextField className="flex-1" label="שם התלמיד/ה" value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim() }, false)} />
+            {/* saved only on leaving the field: half a number is another child's number */}
+            <TextField key={bibReset} className="w-28" label="מספר חזה" inputMode="numeric" delay={3_600_000} error={bibError} value={e.bib ?? ''} onCommit={setBib} />
+            {listed ? (
+              <div className="flex-1 pt-7">
+                <div className="text-xl font-bold">{e.name}</div>
+                <div className="text-slate-600">{school?.name}</div>
+              </div>
+            ) : (
+              <TextField className="flex-1" label={e.review ? 'שם הילד שבמקצה' : 'שם (לא חובה)'} value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim() }, false)} />
+            )}
           </>
         )}
         <button type="button" className="btn-ghost mt-6 px-2 text-red-700" onClick={onDelete} aria-label="מחק שורה">
@@ -390,7 +441,26 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {!relay && hit && (
+        <div className="flex flex-wrap items-center gap-2">
+          {listed && (
+            <button type="button" className="btn-ghost min-h-11 text-base underline" onClick={() => onSave({ review: 'swapped', name: '' }, false)}>
+              זה ילד אחר
+            </button>
+          )}
+          {differs && (
+            <button type="button" className="btn-ghost min-h-11 text-base underline" onClick={() => takeFromRoster(e.bib!)}>
+              זה כן {hit.athlete.name}
+            </button>
+          )}
+          {e.review && isAdmin && (
+            <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => onSave({ review: undefined }, false)}>
+              נבדק, להשאיר את {e.name || 'השורה'}
+            </button>
+          )}
+        </div>
+      )}
+      {!listed && <div className="flex flex-wrap items-center gap-2">
         {school && !pickSchool ? (
           <>
             <span className="rounded-full bg-brand-soft px-3 py-1 font-semibold">{school.name}</span>
@@ -407,7 +477,7 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
           </>
         )}
         {!schools.length && <span className="text-red-700">אין בתי ספר – המנהל צריך להוסיף במסך ההגדרות</span>}
-      </div>
+      </div>}
 
       {showHeatLane && (
         <div className="flex flex-wrap items-end gap-3">
@@ -429,8 +499,8 @@ function EntryRow({ id, event, entry, ranked, schools, disabled, showHeatLane, b
       )}
 
       {/* jump marks first: the status menu is rarely needed */}
-      {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה או שם כדי לסמן קפיצות</div>)}
-      {relay && <RunnersField runners={e.runners ?? []} onCommit={(runners) => onSave({ runners, name: runners.filter(Boolean).join(', ') }, false)} />}
+      {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה כדי לסמן קפיצות</div>)}
+      {relay && <RelayRunners entry={e} roster={roster} schools={schools} onSave={(patch) => onSave(patch, false)} />}
 
       <div className="flex flex-wrap items-end gap-3">
         {!highJump && (
@@ -495,7 +565,7 @@ function TiebreakDialog({ group, schoolName, onSave, onClose }: {
               <li key={id} className="flex items-center gap-2 rounded-lg border-2 border-slate-200 p-2">
                 <span className="w-8 text-center text-xl font-bold">{(firstPlace ?? 1) + i}</span>
                 <span className="flex-1">
-                  {r.entry.bib && `#${r.entry.bib} `}{r.entry.name} · {schoolName.get(r.entry.schoolId) ?? '?'}
+                  {entryLabel(r.entry)} · {schoolName.get(r.entry.schoolId) ?? '?'}
                 </span>
                 <button className="btn-ghost px-3" disabled={i === 0} onClick={() => move(i, -1)} aria-label="הזז למעלה">
                   ▲

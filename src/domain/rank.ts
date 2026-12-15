@@ -1,4 +1,5 @@
 import { hjSummary } from './highJump';
+import { compareBibs } from './roster';
 import type { Attempt, CompEvent, Entry, EntryStatus, Scoring } from './types';
 
 export interface RankedRow {
@@ -69,7 +70,7 @@ export function rankEvent(ev: Pick<CompEvent, 'entries' | 'measure' | 'scored' |
 
   const compare = (a: (typeof rankable)[number], b: (typeof rankable)[number]) =>
     better(ev.measure, a.result!, b.result!) || a.back - b.back;
-  rankable.sort((a, b) => compare(a, b) || a.entry.name.localeCompare(b.entry.name, 'he'));
+  rankable.sort((a, b) => compare(a, b) || compareBibs(a.entry.bib, b.entry.bib) || a.entry.name.localeCompare(b.entry.name, 'he'));
 
   // group by equal result (and equal count-back in high jump)
   const groups: (typeof rankable)[] = [];

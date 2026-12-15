@@ -3,7 +3,8 @@ import {
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import type { CompEvent, Competition, Entry, School, Station } from '../domain/types';
+import { normalizeBib } from '../domain/roster';
+import type { CompEvent, Competition, Entry, RosterDoc, School, Station } from '../domain/types';
 import { getDb } from './init';
 import { reconcileOutbox, recordEdit } from './outbox';
 import { newListenerId, removeListener, reportListener } from './connection';
@@ -16,6 +17,7 @@ export const paths = {
   schools: (c: string) => `competitions/${c}/schools`,
   events: (c: string) => `competitions/${c}/events`,
   event: (c: string, e: string) => `competitions/${c}/events/${e}`,
+  roster: (c: string) => `competitions/${c}/roster`,
   audit: (c: string) => `competitions/${c}/audit`,
   publicStandings: (c: string) => `publicStandings/${c}`,
 };
@@ -110,9 +112,26 @@ export function useSchools(compId: string | null): SnapState<School[]> {
   );
 }
 
-/** A write that arrives after a row was deleted leaves a partial row: fill the missing fields. */
+/** Every school's athletes: one small document per school. */
+export function useRosters(compId: string | null): SnapState<RosterDoc[]> {
+  return useSnap<RosterDoc[]>(
+    compId
+      ? (set) =>
+          onSnapshot(
+            collection(getDb(), paths.roster(compId)),
+            { includeMetadataChanges: true },
+            (s) => set({ data: s.docs.map((d) => ({ id: d.id, athletes: {}, ...d.data() }) as RosterDoc), loading: false, ...meta(s.metadata), error: null }),
+            (e) => set({ data: [], loading: false, fromCache: false, pending: false, error: errMsg(e) }),
+          )
+      : null,
+    [],
+    [compId],
+  );
+}
+
+/** A write that arrives after a row was deleted leaves a partial row: fill the missing fields. Old bibs ("042") get today's form. */
 function withFullEntries(ev: CompEvent): CompEvent {
-  const entries = Object.fromEntries(Object.entries(ev.entries).map(([id, e]) => [id, { ...e, name: e.name ?? '', schoolId: e.schoolId ?? '', result: e.result ?? null, status: e.status ?? 'ok' }]));
+  const entries = Object.fromEntries(Object.entries(ev.entries).map(([id, e]) => [id, { ...e, ...(e.bib ? { bib: normalizeBib(e.bib) ?? e.bib } : {}), name: e.name ?? '', schoolId: e.schoolId ?? '', result: e.result ?? null, status: e.status ?? 'ok' }]));
   return { ...ev, entries };
 }
 
@@ -234,12 +253,14 @@ export function setEventStatus(compId: string, eventId: string, status: CompEven
 
 /** Replace generated final entries (see domain/qualify.ts planFinalEntries). */
 export function applyFinalPlan(
-  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[]; keep: string[] }, actor: Actor, submit: boolean,
+  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[]; keep: string[] }, actor: Actor,
+  /** copyTimes: the plan holds the heat times, write them too. submit: also close the final. */
+  { copyTimes, submit }: { copyTimes: boolean; submit: boolean },
 ): Promise<void> {
   const db = getDb();
   const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
   for (const [id, e] of Object.entries(plan.set)) {
-    if (!submit && plan.keep.includes(id)) {
+    if (!copyTimes && plan.keep.includes(id)) {
       // already in the final: refresh who they are, never their result or status
       const { result: _r, status: _s, ...identity } = e;
       for (const [k, v] of Object.entries(identity)) upd[`entries.${id}.${k}`] = v;
@@ -254,6 +275,10 @@ export function applyFinalPlan(
     upd.status = 'submitted';
     upd.submittedBy = actor.uid;
     upd.submittedAt = serverTimestamp();
+  } else if (copyTimes) {
+    // new times with something left to decide: a final that was already closed opens again
+    upd.status = 'open';
+    upd.reopenedAt = serverTimestamp();
   }
   const batch = writeBatch(db);
   batch.update(ref, upd);
