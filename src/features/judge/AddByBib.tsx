@@ -26,7 +26,10 @@ export function nextHeatLane(event: CompEvent): { heat?: number; lane?: number }
   return { heat: h, lane: freeLane(h) };
 }
 
-export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; schools: School[]; roster: RosterIndex; 
+export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
+  event: CompEvent; schools: School[]; roster: RosterIndex;
+  /** Cleared from this judge's screen, but still registered. */
+  isHidden: (entryId: string) => boolean; onShow: (entryId: string) => void; 
   /** Returns how to take the row back. */
   onAdd: (row: NewRow) => () => void;
 }) {
@@ -43,7 +46,8 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
   const match = bib ? matchBib(bib, roster, schools) : null;
   const hit = match?.kind === 'listed' ? match.hit : undefined;
   const other = otherChild && !!hit;
-  const taken = bib ? Object.values(event.entries).find((e) => e.bib === bib) : undefined;
+  const takenRow = bib ? Object.entries(event.entries).find(([, e]) => e.bib === bib) : undefined;
+  const taken = takenRow?.[1];
   const mismatch = hit && !other ? categoryMismatch(hit.athlete, event) : null;
   const school = schools.find((s) => s.id === (hit ? hit.schoolId : match?.kind === 'range' ? match.schoolId : schoolId));
   const typedName = !hit || other;
@@ -113,7 +117,13 @@ export function AddByBib({ event, schools, roster, onAdd }: { event: CompEvent; 
       )}
 
       {!byName && text.trim() && !bib && <p className="mt-2 font-semibold text-red-700">מספר חזה הוא מספר בלבד, עד 5 ספרות.</p>}
-      {taken && <p className="mt-2 font-semibold text-red-700">מספר {bib} כבר רשום במקצה הזה{taken.name ? `: ${taken.name}` : ''}.</p>}
+      {taken && !isHidden(takenRow![0]) && <p className="mt-2 font-semibold text-red-700">מספר {bib} כבר רשום במקצה הזה{taken.name ? `: ${taken.name}` : ''}.</p>}
+      {takenRow && isHidden(takenRow[0]) && (
+        <div className="mt-2">
+          <p className="font-semibold">מספר {bib}{taken?.name ? ` (${taken.name})` : ''} כבר רשום, ולא מוצג כרגע בעמוד.</p>
+          <button type="button" className="btn-secondary mt-2 w-full" onClick={() => { onShow(takenRow[0]); reset(); }}>הצג בעמוד</button>
+        </div>
+      )}
       {bib && !taken && (
         <div className="mt-3 space-y-3" aria-live="polite">
           {hit && !other ? (

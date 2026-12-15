@@ -6,9 +6,10 @@ import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
 import { matchBib, normalizeBib, type RosterIndex } from '../../domain/roster';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
-import { applyFinalPlan, deleteEntry, newId, restoreEntries, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
+import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
 import { AddByBib } from './AddByBib';
+import { useCleared } from './cleared';
 import { BarPicker, currentBar, HighJumpMarks } from './HighJump';
 import { RelayRunners } from './RelayRunners';
 import { AttemptsField, TextField, Time60Field, TimeMinSecField } from './inputs';
@@ -51,12 +52,18 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
   const missing = useMemo(() => missingResults(event, schoolName), [event, schoolName]);
   const blocking = useMemo(() => [...tooMany, ...missing], [tooMany, missing]);
   const highJump = event.discipline === 'highJump';
-  const [bar, setBar] = useState(() => currentBar(event));
+  const { clearedIn, clear, show } = useCleared(comp.id);
+  const hidden = isAdmin ? [] : clearedIn(event);
+  // children cleared from the page do not decide where the bar starts
+  const [bar, setBar] = useState(() => currentBar({ ...event, entries: Object.fromEntries(Object.entries(event.entries).filter(([id]) => !hidden.includes(id))) }));
+  const hiddenMissing = hidden.filter((id) => ranking.rows.some((r) => r.entryId === id && r.status === 'ok' && r.result === null)).length;
+  const countText = (n: number) => (relay ? (n === 1 ? 'נבחרת אחת' : `${n} נבחרות`) : n === 1 ? 'מתחרה אחד' : `${n} מתחרים`);
+
   const rowById = useMemo(() => new Map(ranking.rows.map((r) => [r.entryId, r])), [ranking]);
 
   const ids = useMemo(() => {
     const existing = Object.keys(event.entries);
-    const all = [...existing, ...drafts.filter((d) => !event.entries[d])];
+    const all = [...existing.filter((id) => !hidden.includes(id)), ...drafts.filter((d) => !event.entries[d])];
     return all.sort((a, b) => {
       const ka = event.entries[a] ? sortKey(a, event.entries[a], localOrder) : [Infinity, 0, localOrder.get(a) ?? 0, 0];
       const kb = event.entries[b] ? sortKey(b, event.entries[b], localOrder) : [Infinity, 0, localOrder.get(b) ?? 0, 0];
@@ -65,7 +72,8 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
       const ba = event.entries[a]?.bib ?? '', bb = event.entries[b]?.bib ?? '';
       return ba.localeCompare(bb, undefined, { numeric: true }) || a.localeCompare(b);
     });
-  }, [event.entries, drafts, localOrder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event.entries, drafts, localOrder, hidden.join()]);
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
 
@@ -87,21 +95,13 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
     setDrafts((d) => [...d, id]);
   };
 
-  const [removed, setRemoved] = useState<{ rows: Record<string, Entry> } | null>(null);
-  const canReset = canEdit && event.status !== 'submitted' && event.status !== 'locked';
-  const countText = (n: number) => (relay ? (n === 1 ? 'נבחרת אחת' : `${n} נבחרות`) : n === 1 ? 'מתחרה אחד' : `${n} מתחרים`);
-  /** Empty the whole event, or one 60m heat. One write per row: the rules let a judge remove only one at a time. */
-  const reset = (what: string, rowIds: string[]) => {
-    const rows = Object.fromEntries(rowIds.filter((id) => event.entries[id]).map((id) => [id, event.entries[id]]));
-    const n = Object.keys(rows).length;
-    if (!n) return setDrafts([]);
-    const done = Object.values(rows).filter((e) => e.result !== null || e.status !== 'ok' || e.hj || e.attempts?.some((a) => a !== null)).length;
-    if (!window.confirm(`לאפס את ${what}?\nיוסרו: ${countText(n)}.${done ? `\nגם התוצאות שכבר נרשמו יימחקו (${done}).` : ''}`)) return;
+  /** Only on this judge's screen: nothing is removed from the system. */
+  const clearPage = (rowIds: string[]) => {
+    clear([{ eventId: event.id, ids: rowIds.filter((id) => event.entries[id]) }]);
     setDrafts([]);
-    for (const [id, e] of Object.entries(rows)) deleteEntry(comp.id, event.id, id, e, actor).catch(fail);
     // new jumpers start from the first height
     setBar(event.startHeightCm ?? 100);
-    setRemoved({ rows });
+    window.scrollTo({ top: 0 });
   };
 
   const finish = () => {
@@ -166,7 +166,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
       )}
       {locked && !isAdmin && <WarnBox>המקצה נעול. לתיקון יש לפנות למנהל.</WarnBox>}
 
-      <LivePodium rows={ranking.rows} measure={event.measure} schoolName={schoolName} relay={relay} />
+      <LivePodium rows={ranking.rows.filter((r) => !hidden.includes(r.entryId))} measure={event.measure} schoolName={schoolName} relay={relay} />
 
       {ranking.blockingTie && (
         <WarnBox>
@@ -208,16 +208,14 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
         <WarnBox key={i}>{w.message}</WarnBox>
       ))}
 
-      {removed && (
-        <WarnBox>
-          <div role="status">
-            <p className="mb-2 font-semibold">המקצה אופס. הוסרו: {countText(Object.keys(removed.rows).length)}. אפשר להחזיר אותם עם התוצאות עד שיוצאים מהמסך.</p>
-            <span className="flex justify-between gap-2">
-              <button type="button" className="btn-primary min-h-12 text-base" onClick={() => { restoreEntries(comp.id, event.id, removed.rows, actor).catch(fail); setRemoved(null); }}>החזר אותם</button>
-              <button type="button" className="btn-ghost min-h-12 text-base" onClick={() => setRemoved(null)}>סגור</button>
-            </span>
-          </div>
-        </WarnBox>
+      {hidden.length > 0 && (
+        <div role="status" className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 ${hiddenMissing ? 'border-2 border-amber-500 bg-amber-50' : 'bg-slate-100'}`}>
+          <span>
+            <b>{countText(hidden.length)}</b> לא {hidden.length === 1 ? 'מוצג' : 'מוצגים'} בעמוד הזה. הכול שמור במערכת.
+            {hiddenMissing > 0 && <b className="block text-amber-900">⏳ {hiddenMissing === 1 ? 'לאחד מהם' : `ל-${hiddenMissing} מהם`} עוד אין תוצאה.</b>}
+          </span>
+          <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => show([event.id])}>הצג שוב</button>
+        </div>
       )}
 
       {canEdit && !relay && event.status !== 'submitted' && event.status !== 'locked' && (
@@ -225,6 +223,8 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
           event={event}
           schools={schools}
           roster={roster}
+          isHidden={(id) => hidden.includes(id)}
+          onShow={(id) => show([event.id], id)}
           onAdd={(row) => {
             const id = newId();
             localOrder.set(id, Date.now());
@@ -243,9 +243,9 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
           {isTrack && heat && heat !== prevHeat && (
             <div className="mb-1 mt-4 flex items-center justify-between">
               <h3 className="text-xl font-bold text-brand">מקצה {heat}</h3>
-              {canReset && (
-                <button type="button" className="min-h-11 px-2 text-base text-red-700 underline" onClick={() => reset(`מקצה ${heat}`, ids.filter((x) => event.entries[x]?.heat === heat))}>
-                  אפס את מקצה {heat}
+              {!isAdmin && (
+                <button type="button" className="min-h-11 px-2 text-base underline" onClick={() => clearPage(ids.filter((x) => event.entries[x]?.heat === heat))}>
+                  נקה מהעמוד
                 </button>
               )}
             </div>
@@ -287,11 +287,14 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
         </p>
       )}
       {missing.length > 0 && canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
-        <p className="mt-4 font-semibold text-slate-700">⏳ {missing[0]}</p>
+        <p className="mt-4 font-semibold text-slate-700">
+          ⏳ {missing[0]}{' '}
+          {hiddenMissing > 0 && <button type="button" className="min-h-11 text-brand underline" onClick={() => show([event.id])}>הצג את מי שלא מופיע בעמוד</button>}
+        </p>
       )}
       <div className="mt-6 flex flex-wrap gap-2">
         {canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
-          <button className="btn-primary flex-1" disabled={ranking.blockingTie || blocking.length > 0 || ids.length === 0} onClick={finish}>
+          <button className="btn-primary flex-1" disabled={ranking.blockingTie || blocking.length > 0 || Object.keys(event.entries).length === 0} onClick={finish}>
             ✔ סיים מקצה
           </button>
         )}
@@ -332,12 +335,12 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
         </div>
       )}
 
-      {/* away from "finish": it removes everyone */}
-      {canReset && ids.length > 0 && (
+      {!isAdmin && ids.length > 0 && (
         <div className="mt-10 border-t border-slate-300 pt-4">
-          <button type="button" className="btn min-h-12 w-full border-2 border-red-300 text-base text-red-700 active:bg-red-50" onClick={() => reset(eventTitle(event), ids)}>
-            איפוס מקצה: הסרת כל {relay ? 'הנבחרות' : 'המתחרים'}
+          <button type="button" className="btn min-h-12 w-full border-2 border-slate-300 text-base text-slate-800 active:bg-slate-100" onClick={() => clearPage(ids)}>
+            נקה את העמוד
           </button>
+          <p className="mt-1 text-center text-slate-600">מפנה מקום ל{relay ? 'נבחרות אחרות' : 'מתחרים אחרים'}. התוצאות נשארות שמורות במערכת, ואפשר להציג אותן שוב.</p>
         </div>
       )}
     </div>

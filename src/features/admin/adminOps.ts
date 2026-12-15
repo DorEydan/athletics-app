@@ -162,48 +162,6 @@ export async function deleteAthlete(compId: string, schoolId: string, bib: strin
   await logAdmin(compId, 'athleteDelete', { bib, name: before.name, schoolId });
 }
 
-/** What each reset event held: enough to put it back. */
-export type ResetSnapshot = Record<string, { status: CompEvent['status']; entries: Record<string, Entry> }>;
-
-/**
- * Empty several events at once: all of them or none. Reads them again first, so rows that judges added in
- * the meantime are in the snapshot too. Needs a network. The audit record keeps what was removed.
- */
-export async function resetEvents(compId: string, eventIds: string[]): Promise<ResetSnapshot> {
-  const db = getDb();
-  return runTransaction(db, async (tx) => {
-    const snapshot: ResetSnapshot = {};
-    for (const id of eventIds) {
-      const d = (await tx.get(doc(db, paths.event(compId, id)))).data();
-      if (d) snapshot[id] = { status: d.status, entries: d.entries ?? {} };
-    }
-    for (const [id, old] of Object.entries(snapshot)) {
-      tx.update(doc(db, paths.event(compId, id)), { entries: {}, status: 'scheduled', updatedAt: serverTimestamp(), updatedBy: getFbAuth().currentUser?.uid ?? '' });
-      tx.set(doc(collection(db, paths.audit(compId))), {
-        eventId: id, action: 'admin:stationReset', before: old, after: { count: Object.keys(old.entries).length },
-        by: getFbAuth().currentUser?.uid ?? '', byName: 'מנהל', at: serverTimestamp(),
-      });
-    }
-    return snapshot;
-  });
-}
-
-/** Put the rows back. Rows added since the reset stay. */
-export async function undoReset(compId: string, snapshot: ResetSnapshot): Promise<void> {
-  const db = getDb();
-  const batch = writeBatch(db);
-  for (const [id, old] of Object.entries(snapshot)) {
-    const upd: Record<string, unknown> = { status: old.status, updatedAt: serverTimestamp() };
-    for (const [entryId, e] of Object.entries(old.entries)) upd[`entries.${entryId}`] = e;
-    batch.update(doc(db, paths.event(compId, id)), upd);
-    batch.set(doc(collection(db, paths.audit(compId))), {
-      eventId: id, action: 'admin:stationRestore', after: { count: Object.keys(old.entries).length },
-      by: getFbAuth().currentUser?.uid ?? '', byName: 'מנהל', at: serverTimestamp(),
-    });
-  }
-  await batch.commit();
-}
-
 export async function updateCompetition(compId: string, data: Partial<Competition>) {
   await updateDoc(doc(getDb(), paths.comp(compId)), data as Record<string, unknown>);
   await logAdmin(compId, 'competition', data as Record<string, unknown>);

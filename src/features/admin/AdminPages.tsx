@@ -12,7 +12,6 @@ import { blockingProblems } from '../../domain/validate';
 import type { CompEvent, PublicNames, School } from '../../domain/types';
 import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
 import { AuditTable } from './LogPage';
-import { StationReset } from './StationReset';
 import { downloadBlob } from '../../components/excel';
 import { ErrorBox, Loading, Medal, Page, WarnBox } from '../../components/ui';
 import { EventEntry } from '../judge/EventEntry';
@@ -160,7 +159,6 @@ export function Dashboard() {
           </ol>
         </div>
       </div>
-      <StationReset compId={comp.id} events={events} />
     </Page>
   );
 }

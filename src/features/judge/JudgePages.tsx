@@ -7,6 +7,7 @@ import { useUser } from '../../firebase/auth';
 import { paths, useCompetition, useDocData, useEvents, useRosters, useSchools, type Actor } from '../../firebase/db';
 import { ErrorBox, Loading, Page, StatusChip } from '../../components/ui';
 import { InAppBrowserBanner, OutboxBanner, SyncBadge } from '../../components/SyncStatus';
+import { useCleared } from './cleared';
 import { EventEntry } from './EventEntry';
 
 interface JudgeDoc {
@@ -102,6 +103,10 @@ function StationEvents({ station }: { station: Station }) {
   const { comp } = useJudgeCtx();
   const events = useEvents(comp.id, station);
   const list = useMemo(() => [...events.data].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.order - b.order), [events.data]);
+  const { clearedIn, clear, show } = useCleared(comp.id);
+  const onPage = list.map((e) => ({ eventId: e.id, ids: Object.keys(e.entries) })).filter((x) => x.ids.length);
+  const hiddenCount = list.reduce((n, e) => n + clearedIn(e).length, 0);
+  const visible = onPage.reduce((n, x) => n + x.ids.length, 0) - hiddenCount;
   const next = list.find((e) => e.status === 'scheduled' || e.status === 'open');
   return (
     <Page title={STATIONS[station]} back="/judge">
@@ -118,12 +123,26 @@ function StationEvents({ station }: { station: Station }) {
             <Link to={`/judge/event/${e.id}?s=${station}`} className={`card flex items-center gap-3 active:bg-brand-soft ${next?.id === e.id ? 'border-brand ring-2 ring-brand' : ''}`}>
               <span className="w-14 text-lg font-bold">{e.scheduledAt}</span>
               <span className="flex-1 text-lg">{eventTitle(e)}</span>
-              <span className="text-sm text-slate-500">{Object.keys(e.entries).length}</span>
+              <span className="text-sm text-slate-500">{Object.keys(e.entries).length - clearedIn(e).length}</span>
               <StatusChip status={e.status} />
             </Link>
           </li>
         ))}
       </ul>
+      {hiddenCount > 0 && (
+        <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-100 px-3 py-2">
+          <span><b>{hiddenCount} רשומים</b> לא מוצגים בטלפון הזה. הכול שמור במערכת.</span>
+          <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => show(list.map((e) => e.id))}>הצג שוב</button>
+        </div>
+      )}
+      {visible > 0 && (
+        <div className="mt-8 border-t border-slate-300 pt-4">
+          <button type="button" className="btn min-h-12 w-full border-2 border-slate-300 text-base text-slate-800 active:bg-slate-100" onClick={() => clear(onPage)}>
+            נקה את כל התחנה
+          </button>
+          <p className="mt-1 text-center text-slate-600">מנקה את הרשומים מהעמודים של כל המקצים כאן, רק בטלפון הזה. התוצאות נשארות שמורות במערכת, ואפשר להציג אותן שוב.</p>
+        </div>
+      )}
     </Page>
   );
 }
