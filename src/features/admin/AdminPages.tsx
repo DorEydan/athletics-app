@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import QRCode from 'qrcode';
 import { DEFAULT_POINTS, eventTitle, isRelay, STATION_ORDER, STATIONS } from '../../data/disciplines';
-import { formatResult } from '../../domain/format';
+import { entryLabel, formatResult } from '../../domain/format';
 import { describeAudit } from '../../domain/auditLog';
 import { parseStartList } from '../../domain/startList';
 import { hasRange, rangeProblem, type RosterIndex } from '../../domain/roster';
 import { rankEvent } from '../../domain/rank';
+import { otherSportsOverLimit, sportsText } from '../../domain/sports';
 import { computeStandings } from '../../domain/standings';
 import { blockingProblems } from '../../domain/validate';
-import type { CompEvent, PublicNames, School } from '../../domain/types';
+import type { CompEvent, Discipline, PublicNames, School } from '../../domain/types';
 import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
 import { AuditTable } from './LogPage';
 import { downloadBlob } from '../../components/excel';
@@ -46,7 +47,7 @@ function NoComp() {
 // ---------------- Dashboard ----------------
 
 export function Dashboard() {
-  const { comp, events, schools, publisher } = useAdminCtx();
+  const { comp, events, schools, publisher, review } = useAdminCtx();
   const [now, setNow] = useState(nowHHMM());
   useEffect(() => {
     const t = window.setInterval(() => setNow(nowHHMM()), 30_000);
@@ -62,7 +63,6 @@ export function Dashboard() {
   // two phones without a network can each add the same child after the other has finished the event
   const names = new Map(schools.map((s) => [s.id, s.name]));
   const broken = events.filter((e) => e.status === 'submitted' || e.status === 'locked').flatMap((e) => blockingProblems(e, names).map((text) => ({ e, text })));
-  const swapped = events.filter((e) => Object.values(e.entries).some((x) => x.review));
   const done = events.filter((e) => e.scored && (e.status === 'submitted' || e.status === 'locked')).length;
   const scoredTotal = events.filter((e) => e.scored).length;
 
@@ -99,11 +99,14 @@ export function Dashboard() {
           ⚠️ <Link className="underline" to={`/admin/event/${e.id}`}>{eventTitle(e)}</Link> כבר הסתיים, אבל: {text}
         </WarnBox>
       ))}
-      {swapped.map((e) => (
-        <WarnBox key={e.id}>
-          🔎 שופט סימן "זה ילד אחר": <Link className="underline" to={`/admin/event/${e.id}`}>{eventTitle(e)}</Link>
+      {review.length > 0 && (
+        <WarnBox>
+          🔎 {[
+            ['sports', 'ביותר משני ענפים'], ['swapped', 'סומנו "זה ילד אחר"'], ['differs', 'שונים מהרשימה'], ['unlisted', 'מספרים לא ברשימה'],
+          ].map(([kind, text]) => [review.filter((i) => i.kind === kind).length, text] as const).filter(([n]) => n > 0).map(([n, text]) => `${n} ${text}`).join(', ')}.{' '}
+          <Link className="font-semibold underline" to="/admin/review">לבדיקה</Link>
         </WarnBox>
-      ))}
+      )}
       {warnings.filter((w) => !w.startsWith('שוויון')).map((w, i) => (
         <WarnBox key={i}>{w}</WarnBox>
       ))}
@@ -186,7 +189,7 @@ function EventCard({ e }: { e: CompEvent }) {
 
 export function EventAdminPage() {
   const { id } = useParams();
-  const { comp, events, schools, roster, actor } = useAdminCtx();
+  const { comp, events, schools, roster, usage, actor } = useAdminCtx();
   const event = events.find((e) => e.id === id);
   const [auditState, setAudit] = useState<{ eventId: string; lines: Awaited<ReturnType<typeof listAudit>> } | null>(null);
   const audit = auditState && auditState.eventId === id ? auditState.lines : null;
@@ -194,8 +197,8 @@ export function EventAdminPage() {
   if (!event) return <Loading />;
   return (
     <Page title={eventTitle(event)} back="/admin">
-      <StartList key={event.id} compId={comp.id} event={event} schools={schools} roster={roster} actor={actor} />
-      <EventEntry key={`entry-${event.id}`} comp={comp} event={event} allEvents={events} schools={schools} roster={roster} actor={actor} isAdmin />
+      <StartList key={event.id} compId={comp.id} event={event} schools={schools} roster={roster} sportsOver={(bib) => otherSportsOverLimit(bib, event.discipline, usage, comp.sportsExceptions)} actor={actor} />
+      <EventEntry key={`entry-${event.id}`} comp={comp} event={event} allEvents={events} schools={schools} roster={roster} usage={usage} actor={actor} isAdmin />
       <div className="card mt-6">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-lg font-bold">היסטוריית שינויים</h3>
@@ -210,7 +213,7 @@ export function EventAdminPage() {
 }
 
 /** HQ pastes the planned participants from Excel before the race. */
-function StartList({ compId, event, schools, roster, actor }: { compId: string; event: CompEvent; schools: School[]; roster: RosterIndex; actor: Actor }) {
+function StartList({ compId, event, schools, roster, sportsOver, actor }: { sportsOver: (bib: string | undefined) => Discipline[] | null; compId: string; event: CompEvent; schools: School[]; roster: RosterIndex; actor: Actor }) {
   const [text, setText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const relay = isRelay(event);
@@ -234,6 +237,9 @@ function StartList({ compId, event, schools, roster, actor }: { compId: string; 
       </p>
       <textarea className="field min-h-32" value={text} onChange={(e) => { setText(e.target.value); setMessage(null); }} />
       {parsed.errors.map((e) => <div key={e} className="text-sm font-semibold text-red-700">{e}</div>)}
+      {parsed.rows.map((r) => [r, sportsOver(r.bib)] as const).filter(([, s]) => s).map(([r, s]) => (
+        <div key={r.bib} className="text-sm font-semibold text-amber-800">⚠️ {entryLabel(r)}: מעל שני ענפים. רשום גם ב: {sportsText(s!)}. השורה תתווסף, ותופיע במסך "לבדיקה".</div>
+      ))}
       <button className="btn-primary mt-2" disabled={!parsed.rows.length} onClick={add}>
         הוסף {parsed.rows.length || ''} שורות
       </button>

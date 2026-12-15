@@ -6,8 +6,10 @@ import { useEffect, useState } from 'react';
 import { normalizeBib } from '../domain/roster';
 import type { CompEvent, Competition, Entry, RosterDoc, School, Station } from '../domain/types';
 import { getDb } from './init';
-import { reconcileOutbox, recordEdit } from './outbox';
+import { confirmEdits, reconcileOutbox, recordEdit } from './outbox';
 import { newListenerId, removeListener, reportListener } from './connection';
+
+export const USAGE_ID = '_usage';
 
 export const paths = {
   active: 'meta/active',
@@ -18,6 +20,8 @@ export const paths = {
   events: (c: string) => `competitions/${c}/events`,
   event: (c: string, e: string) => `competitions/${c}/events/${e}`,
   roster: (c: string) => `competitions/${c}/roster`,
+  /** Next to the school lists, so judges get it with the same listener and rules. */
+  usage: (c: string) => `competitions/${c}/roster/${USAGE_ID}`,
   audit: (c: string) => `competitions/${c}/audit`,
   publicStandings: (c: string) => `publicStandings/${c}`,
 };
@@ -49,7 +53,8 @@ function useSnap<T>(subscribe: ((set: (s: SnapState<T>) => void) => () => void) 
       setState({ data: initial, loading: false, fromCache: false, pending: false, error: null, key });
       return;
     }
-    setState((s) => ({ ...s, loading: true, key }));
+    // never show the previous competition's data under the new one: an edit would go to the wrong place
+    setState({ data: initial, loading: true, fromCache: true, pending: false, error: null, key });
     const id = newListenerId();
     const unsub = subscribe((s) => {
       reportListener(id, s.error ? 'error' : s.fromCache ? 'cache' : 'server');
@@ -196,10 +201,8 @@ export function writeEntry(
     before: opts.before ? pick(opts.before, Object.keys(patch)) : null,
     after: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null])), by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
-  for (const [k, v] of Object.entries(patch)) {
-    recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' });
-  }
-  return batch.commit();
+  const edits = Object.entries(patch).map(([k, v]) => recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' }));
+  return batch.commit().then(() => confirmEdits(edits));
 }
 
 /** The judge's decision on one tie, in a single write: every tied row gets its order (1 first), or none does. */
@@ -207,7 +210,7 @@ export function writeTiebreak(compId: string, eventId: string, order: { id: stri
   const db = getDb();
   const batch = writeBatch(db);
   const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  order.forEach(({ id, before }, i) => {
+  const edits = order.map(({ id, before }, i) => {
     upd[`entries.${id}.tiebreak`] = i + 1;
     upd[`entries.${id}.updatedAt`] = serverTimestamp();
     upd[`entries.${id}.updatedBy`] = actor.uid;
@@ -215,10 +218,10 @@ export function writeTiebreak(compId: string, eventId: string, order: { id: stri
       eventId, entryId: id, action: 'update', before: pick(before, ['tiebreak']), after: { tiebreak: i + 1 },
       by: actor.uid, byName: actor.name, at: serverTimestamp(),
     });
-    recordEdit({ compId, eventId, entryId: id, field: 'tiebreak', value: i + 1, label: before.name });
+    return recordEdit({ compId, eventId, entryId: id, field: 'tiebreak', value: i + 1, label: before.name });
   });
   batch.update(doc(db, paths.event(compId, eventId)), upd);
-  return batch.commit();
+  return batch.commit().then(() => confirmEdits(edits));
 }
 
 export function deleteEntry(compId: string, eventId: string, entryId: string, before: Entry, actor: Actor): Promise<void> {
@@ -230,8 +233,8 @@ export function deleteEntry(compId: string, eventId: string, entryId: string, be
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId, entryId, action: 'delete', before: stripTimes(before), after: null, by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
-  recordEdit({ compId, eventId, entryId, field: '__deleted', value: null, label: before.name });
-  return batch.commit();
+  const edit = recordEdit({ compId, eventId, entryId, field: '__deleted', value: null, label: before.name });
+  return batch.commit().then(() => confirmEdits([edit]));
 }
 
 /** `reopen` marks a deliberate submitted -> open change (the rules refuse a stale automatic one). */

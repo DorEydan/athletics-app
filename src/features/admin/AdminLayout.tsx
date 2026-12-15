@@ -1,6 +1,8 @@
 import { NavLink, Outlet, useOutletContext } from 'react-router';
 import type { User } from 'firebase/auth';
+import { reviewQueue, type ReviewItem } from '../../domain/review';
 import { rosterIndex, type RosterIndex } from '../../domain/roster';
+import { sportsByBib, type SportsByBib } from '../../domain/sports';
 import type { CompEvent, Competition, School } from '../../domain/types';
 import { isAdminUser, logOut, signInOwner, useUser } from '../../firebase/auth';
 import { USE_EMULATORS } from '../../firebase/init';
@@ -16,6 +18,9 @@ export interface AdminCtx {
   events: CompEvent[];
   schools: School[];
   roster: RosterIndex;
+  /** Counted sports of every bib, from all events. */
+  usage: SportsByBib;
+  review: ReviewItem[];
   actor: Actor;
   publisher: PublisherState;
   user: User;
@@ -29,6 +34,7 @@ const NAV: [string, string][] = [
   ['/admin', 'מטה'],
   ['/admin/setup', 'הגדרות'],
   ['/admin/athletes', 'מתחרים'],
+  ['/admin/review', 'לבדיקה'],
   ['/admin/judges', 'שופטים'],
   ['/admin/log', 'יומן'],
   ['/admin/ceremony', 'טקס'],
@@ -51,11 +57,13 @@ function AdminShell({ user }: { user: User }) {
   const schools = useSchools(compId);
   const rosters = useRosters(compId);
   const roster = useMemo(() => rosterIndex(rosters.data), [rosters.data]);
-  const publisher = usePublisher(compId, comp, events, schools);
+  const usage = useMemo(() => sportsByBib(events.data), [events.data]);
+  const review = useMemo(() => reviewQueue(events.data, roster, comp.data?.sportsExceptions), [events.data, roster, comp.data?.sportsExceptions]);
+  const publisher = usePublisher(compId, comp, events, schools, usage);
 
   if (active.loading) return <Loading />;
   const ctx: AdminCtx = {
-    compId, comp: comp.data, events: events.data, schools: schools.data, roster,
+    compId, comp: comp.data, events: events.data, schools: schools.data, roster, usage, review,
     actor: { uid: user.uid, name: 'מנהל' }, publisher, user,
   };
 
@@ -67,7 +75,7 @@ function AdminShell({ user }: { user: User }) {
           <nav className="flex flex-1 flex-wrap gap-1">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end className={({ isActive }) => `rounded-lg px-3 py-1 font-semibold ${isActive ? 'bg-brand text-white' : 'text-slate-700'}`}>
-                {label}
+                {label}{to === '/admin/review' && review.length > 0 && ` (${review.length})`}
               </NavLink>
             ))}
           </nav>

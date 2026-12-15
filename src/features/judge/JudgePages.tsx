@@ -2,9 +2,10 @@ import { Link, Navigate, Outlet, useOutletContext, useParams, useSearchParams } 
 import { useMemo } from 'react';
 import { eventTitle, LANE_STATIONS, STATION_ORDER, STATIONS } from '../../data/disciplines';
 import { rosterIndex, type RosterIndex } from '../../domain/roster';
+import type { SportsByBib } from '../../domain/sports';
 import type { Competition, School, Station } from '../../domain/types';
 import { useUser } from '../../firebase/auth';
-import { paths, useCompetition, useDocData, useEvents, useRosters, useSchools, type Actor } from '../../firebase/db';
+import { paths, USAGE_ID, useCompetition, useDocData, useEvents, useRosters, useSchools, type Actor } from '../../firebase/db';
 import { ErrorBox, Loading, Page, StatusChip } from '../../components/ui';
 import { InAppBrowserBanner, OutboxBanner, SyncBadge } from '../../components/SyncStatus';
 import { useCleared } from './cleared';
@@ -20,6 +21,8 @@ export interface JudgeCtx {
   comp: Competition;
   schools: School[];
   roster: RosterIndex;
+  /** From HQ: the counted sports of every bib. A judge's phone holds only its own station. */
+  usage: SportsByBib;
   /** Still waiting for the first answer about the roster. */
   rosterLoading: boolean;
   actor: Actor;
@@ -38,6 +41,7 @@ export function JudgeLayout() {
   const schools = useSchools(compId);
   const rosters = useRosters(compId);
   const roster = useMemo(() => rosterIndex(rosters.data), [rosters.data]);
+  const usage = useMemo<SportsByBib>(() => new Map(Object.entries(rosters.data.find((r) => r.id === USAGE_ID)?.sports ?? {})), [rosters.data]);
 
   if (user === undefined || (user && judge.loading)) return <Loading />;
   if (!user || !judge.data) return <Navigate to="/join" replace />;
@@ -53,7 +57,7 @@ export function JudgeLayout() {
   }
   if (comp.loading || !comp.data) return <Loading />;
 
-  const ctx: JudgeCtx = { comp: comp.data, schools: schools.data, roster, rosterLoading: rosters.loading || (rosters.fromCache && !rosters.data.length), actor: { uid: user.uid, name: judge.data.name } };
+  const ctx: JudgeCtx = { comp: comp.data, schools: schools.data, roster, usage, rosterLoading: rosters.loading || (rosters.fromCache && !rosters.data.some((r) => r.id !== USAGE_ID)), actor: { uid: user.uid, name: judge.data.name } };
   return (
     <>
       <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 border-b-2 border-slate-200 bg-white px-3 py-2">
@@ -158,7 +162,7 @@ function NoAccess() {
 export function JudgeEventPage() {
   const { id } = useParams();
   const [sp] = useSearchParams();
-  const { comp, schools, roster, actor } = useJudgeCtx();
+  const { comp, schools, roster, usage, actor } = useJudgeCtx();
   // the station keeps the heats and their final loaded together
   const events = useEvents(comp.id, sp.get('s') as Station | null);
   const event = events.data.find((e) => e.id === id);
@@ -166,7 +170,7 @@ export function JudgeEventPage() {
   if (!event) return <Loading />;
   return (
     <Page title={eventTitle(event)} back={`/judge?s=${event.station}`}>
-      <EventEntry key={event.id} comp={comp} event={event} allEvents={events.data} schools={schools} roster={roster} actor={actor} isAdmin={false} />
+      <EventEntry key={event.id} comp={comp} event={event} allEvents={events.data} schools={schools} roster={roster} usage={usage} actor={actor} isAdmin={false} />
     </Page>
   );
 }

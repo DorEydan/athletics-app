@@ -29,7 +29,7 @@ const FIELD: Record<string, string> = {
   startHeightCm: 'גובה התחלה', heightStepCm: 'קפיצת גובה', attemptsCount: 'מספר ניסיונות', maxPerSchool: 'מקסימום לבית ספר',
   scored: 'מנוקד', date: 'תאריך', venue: 'מקום', scoring: 'ניקוד', run60Qualifiers: 'עולים לגמר', publicNames: 'שמות בלוח',
   publicLive: 'לוח ציבורי', moraleSchoolId: 'גביע המורל', shortName: 'שם קצר', blocked: 'חסימה', count: 'כמות',
-  review: 'לבדיקת המטה', runnerBibs: 'מספרי הרצים', bibFrom: 'מספרי חזה מ-', bibTo: 'מספרי חזה עד', grade: 'כיתה', gender: 'מין', rows: 'שורות שעודכנו',
+  review: 'לבדיקת המטה', runnerBibs: 'מספרי הרצים', bibFrom: 'מספרי חזה מ-', bibTo: 'מספרי חזה עד', grade: 'כיתה', gender: 'מין', rows: 'שורות שעודכנו', sports: 'ענפים',
 };
 
 const ACTION: Record<string, string> = {
@@ -49,6 +49,7 @@ const ACTION: Record<string, string> = {
   'admin:schoolDelete': 'מחק בית ספר',
   'admin:stationReset': 'איפס את המקצה (איפוס תחנה)',
   'admin:stationRestore': 'החזיר את המקצה אחרי איפוס',
+  'admin:sportsException': 'אישר יותר משני ענפים',
   'admin:ranges': 'חילק טווחי מספרים',
   'admin:athlete': 'עדכן מתחרה',
   'admin:athletes': 'טען רשימת מתחרים',
@@ -63,7 +64,7 @@ function value(field: string, v: unknown, ev: CompEvent | undefined, schools: Ma
   if (field === 'schoolId' || field === 'moraleSchoolId') return schools.get(String(v)) ?? String(v);
   if (field === 'status') return STATUS_LABEL[v as keyof typeof STATUS_LABEL] ?? String(v);
   if (field === 'attempts' && Array.isArray(v)) return v.map((a) => (a === null ? '-' : a === 'X' ? 'X' : (Number(a) / 100).toFixed(2))).join(' | ');
-  if (field === 'review') return 'ילד אחר עם המספר';
+  if (field === 'review') return v === 'checked' ? 'נבדק, נשאר כמו שהוא' : 'ילד אחר עם המספר';
   if (field === 'gender') return v === 'girls' ? 'בת' : 'בן';
   if (Array.isArray(v)) return v.filter(Boolean).join(', ') || 'ריק';
   if (typeof v === 'boolean') return v ? 'כן' : 'לא';

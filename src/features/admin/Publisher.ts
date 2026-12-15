@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildPublicPayload } from '../../domain/standings';
+import type { SportsByBib } from '../../domain/sports';
 import type { CompEvent, Competition, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
 import { paths, type SnapState } from '../../firebase/db';
@@ -16,11 +17,12 @@ const MAX_WAIT_MS = 30_000;
  * - waits until competition, schools and events are loaded from the server
  * - writes only when the payload actually changed
  */
-export function usePublisher(compId: string | null, comp: SnapState<Competition | null>, events: SnapState<CompEvent[]>, schools: SnapState<School[]>) {
+export function usePublisher(compId: string | null, comp: SnapState<Competition | null>, events: SnapState<CompEvent[]>, schools: SnapState<School[]>, usage: SportsByBib) {
   const [live, setLiveState] = useState(() => localStorage.getItem(KEY) === '1');
   const [lastPublished, setLastPublished] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lastJson = useRef<string | null>(null);
+  const lastUsage = useRef<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const pendingSince = useRef<number | null>(null);
 
@@ -29,6 +31,7 @@ export function usePublisher(compId: string | null, comp: SnapState<Competition 
   // learn what is currently published, so the first diff is real
   useEffect(() => {
     lastJson.current = null;
+    lastUsage.current = null;
     if (!compId) return;
     getDoc(doc(getDb(), paths.publicStandings(compId)))
       .then((s) => {
@@ -43,6 +46,14 @@ export function usePublisher(compId: string | null, comp: SnapState<Competition 
   const publish = useCallback(
     async (force: boolean) => {
       if (!ready || !compId || !comp.data) return false;
+      // For the judges' two-sport check. Changes only when someone is added or removed, not with every result.
+      const sports = Object.fromEntries(usage);
+      const usageJson = JSON.stringify(sports);
+      if (usageJson !== lastUsage.current) {
+        // a failure here must not hold back the public board; it is tried again with the next change
+        lastUsage.current = usageJson; // as queued, so going back to an earlier state is written too
+        setDoc(doc(getDb(), paths.usage(compId)), { sports }).catch(() => { lastUsage.current = null; });
+      }
       const payload = buildPublicPayload(comp.data, events.data, schools.data);
       const json = JSON.stringify(payload);
       if (!force && json === lastJson.current) return false;
@@ -57,7 +68,7 @@ export function usePublisher(compId: string | null, comp: SnapState<Competition 
         return false;
       }
     },
-    [ready, compId, comp.data, events.data, schools.data],
+    [ready, compId, comp.data, events.data, schools.data, usage],
   );
 
   useEffect(() => {

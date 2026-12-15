@@ -17,8 +17,8 @@ export interface Entry {
   name: string;
   schoolId: string;
   bib?: string;
-  /** "swapped": the judge says another child wears this number. HQ checks it. */
-  review?: 'swapped';
+  /** "swapped": the judge says another child wears this number. "checked": HQ looked and keeps the row as it is. */
+  review?: 'swapped' | 'checked';
   /** Relay only: 6 runner names, indexes 0–2 girls, 3–5 boys. `name` holds them joined. */
   runners?: string[];
   /** Relay only: the runners' bibs, same order as `runners`. */
@@ -85,6 +85,8 @@ export interface RosterDoc {
   id: string;
   /** Keyed by bib. */
   athletes: Record<string, Athlete>;
+  /** Only in roster/_usage: bib -> counted sports, written by HQ for the judges. */
+  sports?: Record<string, Discipline[]>;
 }
 
 export interface Scoring {
@@ -103,6 +105,8 @@ export interface Competition {
   run60Qualifiers: number;
   publicNames: PublicNames;
   publicLive: boolean;
+  /** Bibs that HQ allows in more than two sports, with the sports it approved. */
+  sportsExceptions?: Record<string, Discipline[]>;
   /** "Morale cup", picked by hand at the ceremony. */
   moraleSchoolId?: string;
 }

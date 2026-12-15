@@ -1,4 +1,7 @@
 {
   "indexes": [],
-  "fieldOverrides": [{ "collectionGroup": "roster", "fieldPath": "athletes", "indexes": [] }]
+  "fieldOverrides": [
+    { "collectionGroup": "roster", "fieldPath": "athletes", "indexes": [] },
+    { "collectionGroup": "roster", "fieldPath": "sports", "indexes": [] }
+  ]
 }

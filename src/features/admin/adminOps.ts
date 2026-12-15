@@ -5,11 +5,12 @@ import {
 import { DEFAULT_POINTS, QUALIFIERS_60 } from '../../data/disciplines';
 import { buildSeedEvents } from '../../data/schedule.seed';
 import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
-import type { Athlete, CompEvent, Competition, Entry, School } from '../../domain/types';
+import type { Athlete, CompEvent, Competition, Discipline, Entry, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
 import { getFbAuth } from '../../firebase/auth';
-import { DEFAULT_FIELD_CODE, newId, normalizeCode, paths } from '../../firebase/db';
+import { DEFAULT_FIELD_CODE, newId, normalizeCode, paths, USAGE_ID } from '../../firebase/db';
 import type { AuditRecord } from '../../domain/auditLog';
+import { sameRow } from '../../domain/review';
 import { normalizeBib } from '../../domain/roster';
 
 /** Every owner action is written to the same audit log as results. */
@@ -116,13 +117,18 @@ export async function assignRanges(compId: string, schools: School[]) {
 
 /**
  * Add or correct one child. `rows` = the rows that already carry this bib: a corrected name is copied
- * there too, only where the old name still stands, and without touching results. Read again inside a
+ * there too, only where the old name still stands or no name was written, and without touching results. Read again inside a
  * transaction: a judge may have flagged, renumbered or deleted the row in the meantime. Needs a network.
  */
-export async function saveAthlete(compId: string, schoolId: string, bib: string, athlete: Athlete, before: Athlete | null, rows: { event: CompEvent; entryId: string }[]) {
+export async function saveAthlete(compId: string, schoolId: string, bib: string, athlete: Athlete, before: Athlete | null, rows: { event: CompEvent; entryId: string }[], addOnly?: School[]) {
   const db = getDb();
   const changed = await runTransaction(db, async (tx) => {
-    const rename = before && before.name !== athlete.name ? rows : [];
+    // a new child: another HQ screen may have given the number away a moment ago
+    for (const s of addOnly ?? []) {
+      const taken = (await tx.get(doc(db, `${paths.roster(compId)}/${s.id}`))).data()?.athletes?.[bib] as Athlete | undefined;
+      if (taken) throw new Error(`מספר ${bib} כבר שייך ל${taken.name} (${s.name})`);
+    }
+    const rename = before ? rows.filter((r) => r.event.entries[r.entryId]?.name !== athlete.name) : [];
     const ids = [...new Set(rename.map((r) => r.event.id))];
     const fresh = new Map<string, Record<string, Entry>>();
     for (const id of ids) fresh.set(id, ((await tx.get(doc(db, paths.event(compId, id)))).data()?.entries ?? {}) as Record<string, Entry>);
@@ -133,12 +139,12 @@ export async function saveAthlete(compId: string, schoolId: string, bib: string,
         const entry = fresh.get(id)![entryId];
         if (!entry) continue;
         const slot = entry.runnerBibs?.indexOf(bib) ?? -1;
-        if (slot >= 0 && entry.runners?.[slot] === before!.name) {
+        if (slot >= 0 && entry.runners && (entry.runners[slot] || before!.name) === before!.name) {
           const runners = entry.runners.map((r, i) => (i === slot ? athlete.name : r));
           upd[`entries.${entryId}.runners`] = runners;
           upd[`entries.${entryId}.name`] = runners.filter(Boolean).join(', ');
           n += 1;
-        } else if (normalizeBib(entry.bib ?? '') === bib && !entry.review && entry.name === before!.name && entry.schoolId === schoolId) {
+        } else if (normalizeBib(entry.bib ?? '') === bib && !entry.review && (entry.name || before!.name) === before!.name && entry.schoolId === schoolId) {
           upd[`entries.${entryId}.name`] = athlete.name;
           n += 1;
         }
@@ -149,6 +155,41 @@ export async function saveAthlete(compId: string, schoolId: string, bib: string,
     return n;
   });
   await logAdmin(compId, 'athlete', { bib, ...athlete, schoolId, ...(changed ? { rows: changed } : {}) }, before ? { before: { ...before } } : {});
+}
+
+/** HQ accepts a bib in these sports. Another sport on top of them is asked about again. */
+export async function approveSports(compId: string, bib: string, sports: Discipline[]) {
+  const db = getDb();
+  const batch = writeBatch(db);
+  batch.update(doc(db, paths.comp(compId)), new FieldPath('sportsExceptions', bib), sports);
+  batch.set(doc(collection(db, paths.audit(compId))), { action: 'admin:sportsException', after: { bib, sports }, by: getFbAuth().currentUser?.uid ?? '', byName: 'מנהל', at: serverTimestamp() });
+  await batch.commit();
+}
+
+/**
+ * HQ settles one row: delete it (`patch` = null) or change who it belongs to. Refused when the row is no longer
+ * what HQ saw, because a judge may have corrected it while the question was open. Needs a network.
+ */
+export async function settleRow(compId: string, eventId: string, entryId: string, seen: Entry, patch: Partial<Record<'name' | 'schoolId' | 'review', string | undefined>> | null) {
+  const db = getDb();
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, paths.event(compId, eventId));
+    const now = ((await tx.get(ref)).data()?.entries ?? {})[entryId] as Entry | undefined;
+    if (!now || !sameRow(now, seen, !patch)) throw new Error('השורה השתנתה בינתיים. בדקו שוב');
+    const uid = getFbAuth().currentUser?.uid ?? '';
+    const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: uid };
+    if (patch) for (const [k, v] of Object.entries(patch)) upd[`entries.${entryId}.${k}`] = v ?? deleteField();
+    else upd[`entries.${entryId}`] = deleteField();
+    tx.update(ref, upd);
+    const keys = Object.keys(patch ?? {});
+    const { createdAt: _c, updatedAt: _u, ...whole } = now;
+    tx.set(doc(collection(db, paths.audit(compId))), {
+      eventId, entryId, action: patch ? 'update' : 'delete',
+      before: patch ? Object.fromEntries(keys.map((k) => [k, (now as unknown as Record<string, unknown>)[k] ?? null])) : whole,
+      after: patch ? Object.fromEntries(keys.map((k) => [k, (patch as Record<string, unknown>)[k] ?? null])) : null,
+      by: uid, byName: 'מנהל', at: serverTimestamp(),
+    });
+  });
 }
 
 export async function saveAthletes(compId: string, schoolId: string, athletes: Record<string, Athlete>) {
@@ -218,7 +259,7 @@ export async function deleteCompetitionData(compId: string) {
   }
   const judges = await getDocs(query(collection(db, 'judges'), where('compId', '==', compId)));
   refs.push(...judges.docs.map((d) => d.ref));
-  refs.push(doc(db, paths.publicStandings(compId)), doc(db, paths.comp(compId)));
+  refs.push(doc(db, paths.usage(compId)), doc(db, paths.publicStandings(compId)), doc(db, paths.comp(compId)));
   await deleteInChunks(refs);
   const active = await getDoc(doc(db, paths.active));
   if (active.data()?.compId === compId) await deleteDoc(doc(db, paths.active));
@@ -249,7 +290,8 @@ export async function backupCompetition(compId: string) {
   out.competition = serialize((await getDoc(doc(db, paths.comp(compId)))).data());
   for (const sub of ['events', 'schools', 'roster', 'audit']) {
     const s = await getDocs(collection(db, `${paths.comp(compId)}/${sub}`));
-    out[sub] = s.docs.map((d) => ({ id: d.id, data: serialize(d.data()) }));
+    // what HQ publishes for the judges is rebuilt from the events
+    out[sub] = s.docs.filter((d) => d.id !== USAGE_ID).map((d) => ({ id: d.id, data: serialize(d.data()) }));
   }
   return out;
 }
@@ -260,7 +302,7 @@ export async function restoreCompetition(json: Record<string, unknown>, asNewId:
   const compId = asNewId ? `${json.compId}-r${newId(4)}` : (json.compId as string);
   const writes: [DocumentReference, unknown][] = [[doc(db, paths.comp(compId)), revive(json.competition)]];
   for (const sub of ['events', 'schools', 'roster', 'audit']) {
-    for (const d of (json[sub] as { id: string; data: unknown }[]) ?? []) writes.push([doc(db, `${paths.comp(compId)}/${sub}/${d.id}`), revive(d.data)]);
+    for (const d of ((json[sub] as { id: string; data: unknown }[]) ?? []).filter((x) => x.id !== USAGE_ID)) writes.push([doc(db, `${paths.comp(compId)}/${sub}/${d.id}`), revive(d.data)]);
   }
   for (let i = 0; i < writes.length; i += 400) {
     const b = writeBatch(db);

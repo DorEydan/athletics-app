@@ -5,7 +5,8 @@
 import { useRef, useState } from 'react';
 import { athleteCategory, categoryMismatch, matchBib, normalizeBib, searchRoster, type RosterIndex } from '../../domain/roster';
 import { categoryLabel, HEAT_SIZE_60 } from '../../data/disciplines';
-import type { CompEvent, Entry, School } from '../../domain/types';
+import { sportsText } from '../../domain/sports';
+import type { CompEvent, Discipline, Entry, School } from '../../domain/types';
 
 type NewRow = Pick<Entry, 'bib' | 'name' | 'schoolId' | 'review' | 'heat' | 'lane'>;
 
@@ -26,10 +27,12 @@ export function nextHeatLane(event: CompEvent): { heat?: number; lane?: number }
   return { heat: h, lane: freeLane(h) };
 }
 
-export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
+export function AddByBib({ event, schools, roster, sportsOver, isHidden, onShow, onAdd }: {
   event: CompEvent; schools: School[]; roster: RosterIndex;
+  /** The bib's other sports, when this one would be too many. */
+  sportsOver: (bib: string | undefined) => Discipline[] | null;
   /** Cleared from this judge's screen, but still registered. */
-  isHidden: (entryId: string) => boolean; onShow: (entryId: string) => void; 
+  isHidden: (entryId: string) => boolean; onShow: (entryId: string) => void;
   /** Returns how to take the row back. */
   onAdd: (row: NewRow) => () => void;
 }) {
@@ -49,6 +52,8 @@ export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
   const takenRow = bib ? Object.entries(event.entries).find(([, e]) => e.bib === bib) : undefined;
   const taken = takenRow?.[1];
   const mismatch = hit && !other ? categoryMismatch(hit.athlete, event) : null;
+  const sports = bib && !taken ? sportsOver(bib) : null;
+  const caution = !!mismatch || !!sports;
   const school = schools.find((s) => s.id === (hit ? hit.schoolId : match?.kind === 'range' ? match.schoolId : schoolId));
   const typedName = !hit || other;
   const ready = !!bib && !taken && !!school && (!other || !!name.trim());
@@ -71,7 +76,7 @@ export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
 
   return (
     <form
-      className={`mb-4 rounded-xl border-2 p-3 ${mismatch || (match?.kind === 'unknown' && !taken) ? 'border-amber-600 bg-amber-100' : 'border-brand bg-brand-soft'}`}
+      className={`mb-4 rounded-xl border-2 p-3 ${caution || (match?.kind === 'unknown' && !taken) ? 'border-amber-600 bg-amber-100' : 'border-brand bg-brand-soft'}`}
       onSubmit={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
@@ -131,7 +136,7 @@ export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
               <div className="text-2xl font-bold">{hit.athlete.name}</div>
               <div className="text-lg">{school?.name}{athleteCategory(hit.athlete) && ', '}{athleteCategory(hit.athlete) && <span className={mismatch ? 'font-bold text-amber-900' : ''}>{athleteCategory(hit.athlete)}</span>}</div>
               {mismatch && <p className="mt-1 font-semibold text-amber-900">⚠️ ברשימה: {mismatch}. המקצה הזה: {categoryLabel(event)}. בדקו את המספר.</p>}
-              <button type="button" className="mt-1 min-h-11 underline" onClick={() => setOther(true)}>זה ילד אחר</button>
+              <button type="button" className="mt-1 min-h-11 px-1 underline" onClick={() => setOther(true)}>זה ילד אחר</button>
             </div>
           ) : (
             <>
@@ -152,9 +157,11 @@ export function AddByBib({ event, schools, roster, isHidden, onShow, onAdd }: {
               )}
             </>
           )}
-          <button ref={confirm} type="button" className={`${mismatch ? 'btn-secondary' : 'btn-primary'} min-h-14 w-full text-xl`} disabled={!ready} onClick={add}>
-            {mismatch ? `הוסף בכל זאת: ${bib} ${hit!.athlete.name}` : `✔ הוסף: ${bib} ${typedName ? name.trim() : hit!.athlete.name}`}
+          {sports && <p className="font-semibold text-amber-900">⚠️ מספר {bib} כבר רשום ב: {sportsText(sports)}. מותר שני ענפים לילד. אם מוסיפים, המטה יחליט.</p>}
+          <button ref={confirm} type="button" className={`${caution ? 'btn-secondary' : 'btn-primary'} min-h-14 w-full text-xl`} disabled={!ready} onClick={add}>
+            {caution ? `הוסף בכל זאת: ${bib} ${typedName ? name.trim() : hit!.athlete.name}` : `✔ הוסף: ${bib} ${typedName ? name.trim() : hit!.athlete.name}`}
           </button>
+          {caution && <button type="button" className="btn-ghost w-full" onClick={() => { reset(); input.current?.focus(); }}>לא להוסיף, לנקות את המספר</button>}
         </div>
       )}
 

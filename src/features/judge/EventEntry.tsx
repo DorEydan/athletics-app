@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { categoryLabel, eventTitle, TRACK_STATIONS, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
 import { entryLabel, formatResult, STATUS_LABEL } from '../../domain/format';
 import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank';
 import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
 import { matchBib, normalizeBib, type RosterIndex } from '../../domain/roster';
+import { otherSportsOverLimit, type SportsByBib } from '../../domain/sports';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
 import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
@@ -20,6 +21,8 @@ interface Props {
   allEvents: CompEvent[];
   schools: School[];
   roster: RosterIndex;
+  /** Counted sports of every bib, for the two-sport limit. */
+  usage: SportsByBib;
   actor: Actor;
   isAdmin: boolean;
 }
@@ -29,7 +32,7 @@ function sortKey(id: string, e: Entry, localOrder: Map<string, number>): [number
   return [e.heat ?? 0, e.lane ?? 0, localOrder.get(id) ?? created, created];
 }
 
-export function EventEntry({ comp, event, allEvents, schools, roster, actor, isAdmin }: Props) {
+export function EventEntry({ comp, event, allEvents, schools, roster, usage, actor, isAdmin }: Props) {
   const [drafts, setDrafts] = useState<string[]>([]);
   const [localOrder] = useState(() => new Map<string, number>());
   // rows already written from this screen: a late save must not re-create them with empty defaults
@@ -46,7 +49,8 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
     const tied = ranking.rows.filter((r) => r.unresolvedTie);
     return tied.filter((r) => r.place === tied[0].place);
   }, [ranking]);
-  const warnings = useMemo(() => eventWarnings(event, roster), [event, roster]);
+  const sportsOver = useCallback((bib: string | undefined) => otherSportsOverLimit(bib, event.discipline, usage, comp.sportsExceptions), [event.discipline, usage, comp.sportsExceptions]);
+  const warnings = useMemo(() => eventWarnings(event, roster, sportsOver), [event, roster, sportsOver]);
   const schoolName = useMemo(() => new Map(schools.map((s) => [s.id, s.name])), [schools]);
   const tooMany = useMemo(() => blockingProblems(event, schoolName), [event, schoolName]);
   const missing = useMemo(() => missingResults(event, schoolName), [event, schoolName]);
@@ -223,6 +227,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
           event={event}
           schools={schools}
           roster={roster}
+          sportsOver={sportsOver}
           isHidden={(id) => hidden.includes(id)}
           onShow={(id) => show([event.id], id)}
           onAdd={(row) => {
@@ -304,7 +309,11 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
           </button>
         )}
         {isAdmin && event.status !== 'locked' && (
-          <button className="btn-secondary" disabled={ranking.blockingTie || blocking.length > 0} onClick={() => setEventStatus(comp.id, event.id, 'locked', actor).catch(fail)}>
+          <button className="btn-secondary" disabled={ranking.blockingTie || blocking.length > 0} onClick={() => {
+            const open = warnings.filter((w) => w.entryId);
+            if (open.length && !window.confirm(`יש ${open.length} הערות על הרשומים במקצה הזה:\n${open.slice(0, 5).map((w) => `• ${entryLabel(event.entries[w.entryId!])}: ${w.message}`).join('\n')}\n\nלנעול בכל זאת?`)) return;
+            setEventStatus(comp.id, event.id, 'locked', actor).catch(fail);
+          }}>
             🔒 נעל
           </button>
         )}
@@ -426,6 +435,8 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
   const differs = !!hit && !listed;
   const [bibError, setBibError] = useState<string | null>(null);
   const [bibReset, setBibReset] = useState(0);
+  // HQ approved the row as it was: a new name or school is looked at again
+  const recheck: EntryPatch = e.review === 'checked' ? { review: undefined } : {};
   const takeFromRoster = (bib: string) => {
     const m = matchBib(bib, roster, schools);
     if (m.kind === 'listed') return onSave({ bib, name: m.hit.athlete.name, schoolId: m.hit.schoolId, review: undefined }, false);
@@ -482,7 +493,7 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
                 <div className="text-slate-600">{school?.name}</div>
               </div>
             ) : (
-              <TextField className="flex-1" label={e.review ? 'שם הילד שבמקצה' : 'שם (לא חובה)'} value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim() }, false)} />
+              <TextField className="flex-1" label={e.review ? 'שם הילד שבמקצה' : 'שם (לא חובה)'} value={e.name} placeholder="שם פרטי ומשפחה" onCommit={(v) => onSave({ name: v.trim(), ...recheck }, false)} />
             )}
           </>
         )}
@@ -503,8 +514,8 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
               זה כן {hit.athlete.name}
             </button>
           )}
-          {e.review && isAdmin && (
-            <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => onSave({ review: undefined }, false)}>
+          {e.review === 'swapped' && isAdmin && (
+            <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => onSave({ review: 'checked' }, false)}>
               נבדק, להשאיר את {e.name || 'השורה'}
             </button>
           )}
@@ -520,7 +531,7 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
           <>
             <span className="w-full text-sm text-slate-600">בית ספר</span>
             {schools.map((s) => (
-              <Chip key={s.id} active={e.schoolId === s.id} onClick={() => { setPickSchool(false); onSave({ schoolId: s.id }, false); }}>
+              <Chip key={s.id} active={e.schoolId === s.id} onClick={() => { setPickSchool(false); onSave({ schoolId: s.id, ...(relay ? {} : recheck) }, false); }}>
                 {s.shortName || s.name}
               </Chip>
             ))}

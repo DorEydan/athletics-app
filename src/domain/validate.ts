@@ -2,7 +2,8 @@ import { DISCIPLINES, HEAT_SIZE_60 } from '../data/disciplines';
 import { entryLabel } from './format';
 import { effectiveEntry } from './rank';
 import { categoryMismatch, type RosterIndex } from './roster';
-import type { CompEvent } from './types';
+import { sportsText } from './sports';
+import type { CompEvent, Discipline } from './types';
 
 export interface EntryWarning {
   entryId: string | null;
@@ -10,7 +11,7 @@ export interface EntryWarning {
 }
 
 /** Non-blocking warnings shown to the judge. Roster checks run only when there is a roster. */
-export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map()): EntryWarning[] {
+export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map(), overLimit: (bib: string | undefined) => Discipline[] | null = () => null): EntryWarning[] {
   const out: EntryWarning[] = [];
   const [lo, hi] = DISCIPLINES[ev.discipline].plausible;
   const relay = ev.discipline === 'relay6x60';
@@ -41,9 +42,11 @@ export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map()): E
       continue;
     }
     const hit = e.bib ? roster.get(e.bib) : undefined;
-    if (e.review) out.push({ entryId: id, message: hit ? `לבדיקת המטה: ברשימה המספר של ${hit.athlete.name}` : 'לבדיקת המטה: ילד אחר עם המספר הזה' });
-    else if (hit && (hit.athlete.name !== e.name || hit.schoolId !== e.schoolId)) out.push({ entryId: id, message: `שונה מרשימת המתחרים: שם המספר של ${hit.athlete.name}` });
-    else if (e.bib && !hit && roster.size) out.push({ entryId: id, message: 'לא ברשימת המתחרים' });
+    if (e.review === 'swapped') out.push({ entryId: id, message: hit ? `לבדיקת המטה: ברשימה המספר של ${hit.athlete.name}` : 'לבדיקת המטה: ילד אחר עם המספר הזה' });
+    else if (!e.review && hit && (hit.athlete.name !== e.name || hit.schoolId !== e.schoolId)) out.push({ entryId: id, message: `שונה מרשימת המתחרים: שם המספר של ${hit.athlete.name}` });
+    else if (!e.review && e.bib && !hit && roster.size) out.push({ entryId: id, message: 'לא ברשימת המתחרים' });
+    const sports = e.status === 'DNS' ? null : overLimit(e.bib);
+    if (sports) out.push({ entryId: id, message: `מעל שני ענפים. רשום גם ב: ${sportsText(sports)}` });
     const other = hit && !e.review ? categoryMismatch(hit.athlete, ev) : null;
     if (other) out.push({ entryId: id, message: `ברשימה: ${other}. המקצה הוא לקטגוריה אחרת` });
     if (ev.discipline === 'run60' && ev.round === 'heats' && e.heat) perHeat.set(e.heat, (perHeat.get(e.heat) ?? 0) + 1);

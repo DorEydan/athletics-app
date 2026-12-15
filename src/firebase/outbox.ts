@@ -14,6 +14,8 @@ export interface OutboxItem {
   value: unknown;
   label: string; // human description for the red banner
   ts: number;
+  /** Tells two quick edits of the same field apart. */
+  token?: string;
   failed?: boolean;
 }
 
@@ -48,14 +50,25 @@ export function subscribeOutbox(l: Listener): () => void {
   return () => listeners.delete(l);
 }
 
-export function recordEdit(item: Omit<OutboxItem, 'key' | 'ts'>) {
+/** Returns what to pass to `confirmEdits` once the server has accepted the write. */
+export function recordEdit(item: Omit<OutboxItem, 'key' | 'ts' | 'token'>): string {
   const key = `${item.eventId}|${item.entryId}|${item.field}`;
   // Deleting a row overrides its earlier edits, and writing to it again (put back) overrides the deletion.
   // Those can never be confirmed any more: kept, they would turn into a false "not saved".
   const sameRow = (i: OutboxItem) => i.eventId === item.eventId && i.entryId === item.entryId;
   const items = load().filter((i) => i.key !== key && !(sameRow(i) && (item.field === '__deleted' || i.field === '__deleted')));
-  items.push({ ...item, key, ts: Date.now() });
+  const token = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+  items.push({ ...item, key, ts: Date.now(), token });
   save(items);
+  return token;
+}
+
+/**
+ * The server accepted these. Without this, edits of a station the judge has left would wait for its events to be
+ * loaded again (`reconcileOutbox`, which is still needed after a reload). A newer edit of the same field stays.
+ */
+export function confirmEdits(tokens: string[]) {
+  save(load().filter((i) => !i.token || !tokens.includes(i.token)));
 }
 
 function getField(ev: CompEvent, entryId: string, field: string): unknown {
