@@ -3,6 +3,7 @@ import {
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
+import { entryLabel } from '../domain/format';
 import { normalizeBib } from '../domain/roster';
 import type { CompEvent, Competition, Entry, RosterDoc, School, Station } from '../domain/types';
 import { getDb } from './init';
@@ -232,6 +233,14 @@ export function deleteEntry(compId: string, eventId: string, entryId: string, be
   });
   recordEdit({ compId, eventId, entryId, field: '__deleted', value: null, label: before.name });
   return batch.commit();
+}
+
+/** Put rows back as they were, after a reset. */
+export function restoreEntries(compId: string, eventId: string, rows: Record<string, Entry>, actor: Actor): Promise<unknown> {
+  return Promise.all(Object.entries(rows).map(([id, e]) => {
+    const { createdAt: _c, updatedAt: _u, updatedBy: _b, ...patch } = e;
+    return writeEntry(compId, eventId, id, patch, actor, { isNew: true, label: entryLabel(e) });
+  }));
 }
 
 /** `reopen` marks a deliberate submitted -> open change (the rules refuse a stale automatic one). */

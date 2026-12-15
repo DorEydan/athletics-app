@@ -50,8 +50,10 @@ export function subscribeOutbox(l: Listener): () => void {
 
 export function recordEdit(item: Omit<OutboxItem, 'key' | 'ts'>) {
   const key = `${item.eventId}|${item.entryId}|${item.field}`;
-  // once a row is deleted its earlier edits can never be confirmed: drop them, or they turn into a false "not saved"
-  const items = load().filter((i) => (item.field === '__deleted' ? !(i.eventId === item.eventId && i.entryId === item.entryId) : i.key !== key));
+  // Deleting a row overrides its earlier edits, and writing to it again (put back) overrides the deletion.
+  // Those can never be confirmed any more: kept, they would turn into a false "not saved".
+  const sameRow = (i: OutboxItem) => i.eventId === item.eventId && i.entryId === item.entryId;
+  const items = load().filter((i) => i.key !== key && !(sameRow(i) && (item.field === '__deleted' || i.field === '__deleted')));
   items.push({ ...item, key, ts: Date.now() });
   save(items);
 }

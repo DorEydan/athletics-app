@@ -6,7 +6,7 @@ import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
 import { matchBib, normalizeBib, type RosterIndex } from '../../domain/roster';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
-import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
+import { applyFinalPlan, deleteEntry, newId, restoreEntries, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
 import { AddByBib } from './AddByBib';
 import { BarPicker, currentBar, HighJumpMarks } from './HighJump';
@@ -85,6 +85,23 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
     const id = newId();
     localOrder.set(id, Date.now());
     setDrafts((d) => [...d, id]);
+  };
+
+  const [removed, setRemoved] = useState<{ rows: Record<string, Entry> } | null>(null);
+  const canReset = canEdit && event.status !== 'submitted' && event.status !== 'locked';
+  const countText = (n: number) => (relay ? (n === 1 ? 'נבחרת אחת' : `${n} נבחרות`) : n === 1 ? 'מתחרה אחד' : `${n} מתחרים`);
+  /** Empty the whole event, or one 60m heat. One write per row: the rules let a judge remove only one at a time. */
+  const reset = (what: string, rowIds: string[]) => {
+    const rows = Object.fromEntries(rowIds.filter((id) => event.entries[id]).map((id) => [id, event.entries[id]]));
+    const n = Object.keys(rows).length;
+    if (!n) return setDrafts([]);
+    const done = Object.values(rows).filter((e) => e.result !== null || e.status !== 'ok' || e.hj || e.attempts?.some((a) => a !== null)).length;
+    if (!window.confirm(`לאפס את ${what}?\nיוסרו: ${countText(n)}.${done ? `\nגם התוצאות שכבר נרשמו יימחקו (${done}).` : ''}`)) return;
+    setDrafts([]);
+    for (const [id, e] of Object.entries(rows)) deleteEntry(comp.id, event.id, id, e, actor).catch(fail);
+    // new jumpers start from the first height
+    setBar(event.startHeightCm ?? 100);
+    setRemoved({ rows });
   };
 
   const finish = () => {
@@ -191,6 +208,18 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
         <WarnBox key={i}>{w.message}</WarnBox>
       ))}
 
+      {removed && (
+        <WarnBox>
+          <div role="status">
+            <p className="mb-2 font-semibold">המקצה אופס. הוסרו: {countText(Object.keys(removed.rows).length)}. אפשר להחזיר אותם עם התוצאות עד שיוצאים מהמסך.</p>
+            <span className="flex justify-between gap-2">
+              <button type="button" className="btn-primary min-h-12 text-base" onClick={() => { restoreEntries(comp.id, event.id, removed.rows, actor).catch(fail); setRemoved(null); }}>החזר אותם</button>
+              <button type="button" className="btn-ghost min-h-12 text-base" onClick={() => setRemoved(null)}>סגור</button>
+            </span>
+          </div>
+        </WarnBox>
+      )}
+
       {canEdit && !relay && event.status !== 'submitted' && event.status !== 'locked' && (
         <AddByBib
           event={event}
@@ -211,7 +240,16 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
           const prevHeat = i > 0 ? event.entries[ids[i - 1]]?.heat : undefined;
           return (
           <div key={id}>
-          {isTrack && heat && heat !== prevHeat && <h3 className="mb-2 mt-4 text-xl font-bold text-brand">מקצה {heat}</h3>}
+          {isTrack && heat && heat !== prevHeat && (
+            <div className="mb-1 mt-4 flex items-center justify-between">
+              <h3 className="text-xl font-bold text-brand">מקצה {heat}</h3>
+              {canReset && (
+                <button type="button" className="min-h-11 px-2 text-base text-red-700 underline" onClick={() => reset(`מקצה ${heat}`, ids.filter((x) => event.entries[x]?.heat === heat))}>
+                  אפס את מקצה {heat}
+                </button>
+              )}
+            </div>
+          )}
           <EntryRow
             id={id}
             event={event}
@@ -291,6 +329,15 @@ export function EventEntry({ comp, event, allEvents, schools, roster, actor, isA
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* away from "finish": it removes everyone */}
+      {canReset && ids.length > 0 && (
+        <div className="mt-10 border-t border-slate-300 pt-4">
+          <button type="button" className="btn min-h-12 w-full border-2 border-red-300 text-base text-red-700 active:bg-red-50" onClick={() => reset(eventTitle(event), ids)}>
+            איפוס מקצה: הסרת כל {relay ? 'הנבחרות' : 'המתחרים'}
+          </button>
         </div>
       )}
     </div>
