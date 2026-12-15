@@ -6,9 +6,9 @@ import { hjHistory } from '../../domain/highJump';
 import { rankEvent } from '../../domain/rank';
 import { computeStandings } from '../../domain/standings';
 import type { Discipline } from '../../domain/types';
+import { newWorkbook } from '../../components/excel';
 import { ErrorBox, Page } from '../../components/ui';
 import { useAdminCtx } from './AdminLayout';
-import { downloadBlob } from './AdminPages';
 import { listAudit } from './adminOps';
 import { logTime } from './LogPage';
 
@@ -22,18 +22,9 @@ export default function ExportPage() {
     setBusy(true);
     setError(null);
     try {
-      const { default: ExcelJS } = await import('exceljs');
-      const wb = new ExcelJS.Workbook();
-      wb.creator = 'athletics-app';
+      const wb = await newWorkbook();
+      const { sheet } = wb;
       const schoolName = new Map(schools.map((s) => [s.id, s.name]));
-      const sheet = (name: string, columns: { header: string; key: string; width: number }[]) => {
-        // Excel sheet names: max 31 chars, no []:*?/\ and no leading/trailing apostrophe ("60 מ'")
-        const safe = name.replace(/[[\]:*?/\\]/g, ' ').replace(/'/g, '׳').slice(0, 31);
-        const ws = wb.addWorksheet(safe, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
-        ws.columns = columns;
-        ws.getRow(1).font = { bold: true };
-        return ws;
-      };
 
       const { standings } = computeStandings(events, schools, comp.scoring);
       const st = sheet('דירוג בתי ספר', [
@@ -78,8 +69,7 @@ export default function ExportPage() {
         log.addRow({ ...line, time: logTime(line.at) });
       }
 
-      const buf = await wb.xlsx.writeBuffer();
-      downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `תוצאות-${comp.name}.xlsx`);
+      await wb.download(`תוצאות-${comp.name}.xlsx`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

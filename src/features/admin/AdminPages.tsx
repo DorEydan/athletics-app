@@ -10,6 +10,7 @@ import { computeStandings } from '../../domain/standings';
 import type { CompEvent, PublicNames, School } from '../../domain/types';
 import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
 import { AuditTable } from './LogPage';
+import { downloadBlob } from '../../components/excel';
 import { ErrorBox, Loading, Medal, Page, WarnBox } from '../../components/ui';
 import { EventEntry } from '../judge/EventEntry';
 import { useAdminCtx } from './AdminLayout';
@@ -614,13 +615,5 @@ export function ManagePage() {
       </section>
     </Page>
   );
-}
-
-export function downloadBlob(blob: Blob, filename: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
