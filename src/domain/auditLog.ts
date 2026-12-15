@@ -47,6 +47,8 @@ const ACTION: Record<string, string> = {
   'admin:school': 'עדכן בית ספר',
   'admin:schools': 'הוסיף בתי ספר',
   'admin:schoolDelete': 'מחק בית ספר',
+  'admin:stationReset': 'איפס את המקצה (איפוס תחנה)',
+  'admin:stationRestore': 'החזיר את המקצה אחרי איפוס',
   'admin:ranges': 'חילק טווחי מספרים',
   'admin:athlete': 'עדכן מתחרה',
   'admin:athletes': 'טען רשימת מתחרים',
