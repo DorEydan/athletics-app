@@ -10,6 +10,7 @@ import { getDb } from '../../firebase/init';
 import { getFbAuth } from '../../firebase/auth';
 import { newFieldCode, newId, normalizeCode, paths, USAGE_ID } from '../../firebase/db';
 import type { AuditRecord } from '../../domain/auditLog';
+import { withTries } from '../../domain/attempts';
 import { sameRow } from '../../domain/review';
 import { normalizeBib } from '../../domain/roster';
 
@@ -174,7 +175,8 @@ export async function settleRow(compId: string, eventId: string, entryId: string
   const db = getDb();
   await runTransaction(db, async (tx) => {
     const ref = doc(db, paths.event(compId, eventId));
-    const now = ((await tx.get(ref)).data()?.entries ?? {})[entryId] as Entry | undefined;
+    const stored = ((await tx.get(ref)).data()?.entries ?? {})[entryId] as Entry | undefined;
+    const now = stored && withTries(stored);
     if (!now || !sameRow(now, seen, !patch)) throw new Error('השורה השתנתה בינתיים. בדקו שוב');
     const uid = getFbAuth().currentUser?.uid ?? '';
     const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: uid };

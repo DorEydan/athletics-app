@@ -190,10 +190,10 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
 }
 
 /** Field-event attempts: each a distance or X (foul). */
-export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt[]; count: number; onCommit: (a: Attempt[]) => void }) {
+export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt[]; count: number; onCommit: (a: Attempt[], changed: number) => void }) {
   const list: Attempt[] = Array.from({ length: count }, (_, i) => attempts[i] ?? null);
   const [errors, setErrors] = useState<(string | null)[]>([]);
-  // Attempts are stored as one array: build each change on the latest local array,
+  // The attempts are handed on as one list: build each change on the latest local array,
   // not on props, so two quick edits (before the snapshot re-renders) don't overwrite each other.
   const latest = useRef<Attempt[]>(list);
   const propsKey = JSON.stringify(list);
@@ -204,7 +204,7 @@ export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt
     const next = [...latest.current];
     next[i] = v;
     latest.current = next;
-    onCommit(next);
+    onCommit(next, i);
   };
   return (
     <div>

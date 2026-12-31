@@ -13,18 +13,45 @@ import type { Discipline, Gender, Grade } from '../../domain/types';
 import { categoryLabel, DISCIPLINES, GENDER_LABEL, GRADE_LABEL } from '../../data/disciplines';
 import { STATUS_LABEL } from '../../domain/format';
 
-function useBoard(): { data: PublicPayload | null; loading: boolean; error: string | null } {
+const HIDDEN_GRACE_MS = 30_000;
+
+/** false once the page has been in the background for a while (phone locked, another tab). */
+function useOnScreen(): boolean {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    let timer: number | undefined;
+    const check = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState === 'visible') setOn(true);
+      else timer = window.setTimeout(() => setOn(false), HIDDEN_GRACE_MS);
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+  return on;
+}
+
+/** `listen` = false keeps what is shown and stops reading: each update costs a read per open phone. */
+function useBoard(listen: boolean): { data: PublicPayload | null; loading: boolean; error: string | null } {
   const [compId, setCompId] = useState<string | null>(null);
   const [state, setState] = useState<{ data: PublicPayload | null; loading: boolean; error: string | null }>({ data: null, loading: true, error: null });
-  useEffect(() => onSnapshot(doc(getDb(false), 'meta/active'), (s) => {
+  useEffect(() => (listen ? onSnapshot(doc(getDb(false), 'meta/active'), { includeMetadataChanges: true }, (s) => {
+    if (!s.exists() && s.metadata.fromCache) return; // no network yet: not the same as "nothing published"
     const id = (s.data()?.compId as string) ?? null;
     setCompId(id);
     if (!id) setState({ data: null, loading: false, error: null });
-  }, (e) => setState({ data: null, loading: false, error: e.message })), []);
+  }, (e) => setState({ data: null, loading: false, error: e.message })) : undefined), [listen]);
   useEffect(() => {
-    if (!compId) return;
-    return onSnapshot(doc(getDb(false), `publicStandings/${compId}`), (s) => setState({ data: (s.data() as PublicPayload) ?? null, loading: false, error: null }), (e) => setState({ data: null, loading: false, error: e.message }));
-  }, [compId]);
+    if (!compId || !listen) return;
+    return onSnapshot(doc(getDb(false), `publicStandings/${compId}`), { includeMetadataChanges: true }, (s) => {
+      if (!s.exists() && s.metadata.fromCache) return;
+      setState({ data: (s.data() as PublicPayload) ?? null, loading: false, error: null });
+    }, (e) => setState({ data: null, loading: false, error: e.message }));
+  }, [compId, listen]);
   return state;
 }
 
@@ -46,9 +73,11 @@ function Medals({ s }: { s: { gold: number; silver: number; bronze: number } }) 
 }
 
 export default function Board() {
-  const { data, loading, error } = useBoard();
   const [sp, setSp] = useSearchParams();
   const tv = sp.get('tv') === '1';
+  const onScreen = useOnScreen();
+  // the projector keeps updating even when another window covers it
+  const { data, loading, error } = useBoard(tv || onScreen);
   const tab = (sp.get('tab') as Tab) ?? 'schools';
   const setTab = (t: Tab) => setSp((p) => { p.set('tab', t); return p; }, { replace: true });
 

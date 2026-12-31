@@ -455,9 +455,9 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
     takeFromRoster(bib);
   };
   const setResult = (v: number | null) => onSave({ result: v }, true);
-  const setAttempts = (a: Attempt[]) => {
+  const setAttempts = (a: Attempt[], changed: number) => {
     const { result } = deriveFieldResult(a, event.attemptsCount ?? 2);
-    onSave({ attempts: a, result }, true);
+    onSave({ attempts: a, tries: { [changed]: a[changed] }, result }, true);
   };
 
   return (

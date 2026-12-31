@@ -28,6 +28,8 @@ export interface Entry {
   heat?: number;
   lane?: number;
   attempts?: Attempt[];
+  /** How attempts are stored: one field each. Read through `attempts` (domain/attempts.ts). */
+  tries?: Record<string, Attempt>;
   /** time: hundredths of a second; distance/height: cm. */
   result: number | null;
   status: EntryStatus;

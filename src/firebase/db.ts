@@ -3,6 +3,7 @@ import {
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
+import { withTries } from '../domain/attempts';
 import { normalizeBib } from '../domain/roster';
 import type { CompEvent, Competition, Entry, RosterDoc, School, Station } from '../domain/types';
 import { getDb } from './init';
@@ -136,7 +137,7 @@ export function useRosters(compId: string | null): SnapState<RosterDoc[]> {
 
 /** A write that arrives after a row was deleted leaves a partial row: fill the missing fields. Old bibs ("042") get today's form. */
 function withFullEntries(ev: CompEvent): CompEvent {
-  const entries = Object.fromEntries(Object.entries(ev.entries).map(([id, e]) => [id, { ...e, ...(e.bib ? { bib: normalizeBib(e.bib) ?? e.bib } : {}), name: e.name ?? '', schoolId: e.schoolId ?? '', result: e.result ?? null, status: e.status ?? 'ok' }]));
+  const entries = Object.fromEntries(Object.entries(ev.entries).map(([id, stored]) => [id, withTries(stored)] as const).map(([id, e]) => [id, { ...e, ...(e.bib ? { bib: normalizeBib(e.bib) ?? e.bib } : {}), name: e.name ?? '', schoolId: e.schoolId ?? '', result: e.result ?? null, status: e.status ?? 'ok' }]));
   return { ...ev, entries };
 }
 
@@ -184,7 +185,10 @@ export function writeEntry(
   const db = opts.db ?? getDb();
   const ref = doc(db, paths.event(compId, eventId));
   const upd: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(patch)) {
+  // `tries` = the attempts this edit touched: only they are written, never what this phone believes about the others
+  const { attempts, tries = {}, ...plain } = patch;
+  const stored: Record<string, unknown> = { ...plain, ...Object.fromEntries(Object.entries(tries).map(([i, v]) => [`tries.${i}`, v])) };
+  for (const [k, v] of Object.entries(stored)) {
     upd[`entries.${entryId}.${k}`] = v === undefined ? deleteField() : v;
   }
   if (opts.clearTiebreak) upd[`entries.${entryId}.tiebreak`] = deleteField();
@@ -194,14 +198,16 @@ export function writeEntry(
   upd.updatedAt = serverTimestamp();
   upd.updatedBy = actor.uid;
 
+  const logged = attempts ? { ...plain, attempts } : plain;
   const batch = writeBatch(db);
   batch.update(ref, upd);
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId, entryId, action: opts.isNew ? 'create' : 'update',
-    before: opts.before ? pick(opts.before, Object.keys(patch)) : null,
-    after: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null])), by: actor.uid, byName: actor.name, at: serverTimestamp(),
+    before: opts.before ? pick(opts.before, Object.keys(logged)) : null,
+    after: Object.fromEntries(Object.entries(logged).map(([k, v]) => [k, v ?? null])), by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
-  const edits = Object.entries(patch).map(([k, v]) => recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' }));
+  // with attempts, the result on the server may rightly differ from what this phone knew
+  const edits = Object.entries(stored).filter(([k]) => !(attempts && k === 'result')).map(([k, v]) => recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' }));
   return batch.commit().then(() => confirmEdits(edits));
 }
 
