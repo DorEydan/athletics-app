@@ -200,7 +200,7 @@ describe('warnings', () => {
   it('flags implausible result and missing school; a missing or double bib blocks', () => {
     const race = ev({ entries: { a: e('A', 's1', 100, { bib: '1' }), b: e('', 's1', 950, { bib: '1' }), c: e('C', '', 950) } });
     expect(eventWarnings(race).map((x) => x.message).sort()).toEqual(['חסר בית ספר', 'תוצאה חריגה – לבדוק']);
-    expect(blockingProblems(race, new Map())).toEqual([expect.stringContaining('חסר מספר חזה: C'), expect.stringContaining('מספר חזה 1 רשום פעמיים')]);
+    expect(blockingProblems(race, new Map())).toEqual([expect.stringContaining('חסר בית ספר: C'), expect.stringContaining('חסר מספר חזה: C'), expect.stringContaining('מספר חזה 1 רשום פעמיים')]);
   });
   it('more than 4 runners in a 60m heat', () => {
     const entries = Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`r${i}`, e(`R${i}`, 's1', null, { bib: String(i), heat: 1 })]));

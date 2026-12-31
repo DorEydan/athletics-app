@@ -63,6 +63,7 @@ export interface CompEvent {
   maxPerSchool?: number;
   status: EventStatus;
   entries: Record<string, Entry>;
+  submittedAt?: { toMillis(): number } | null;
   order: number;
 }
 

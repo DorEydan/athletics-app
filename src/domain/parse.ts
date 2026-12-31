@@ -53,7 +53,7 @@ export function parseTimeText(input: string): ParseResult {
  */
 export function parseSprintTime(input: string): ParseResult {
   const s = clean(input);
-  if (/^\d{3,4}$/.test(s)) return ok(parseInt(s, 10));
+  if (/^\d{3,4}$/.test(s)) return parseInt(s, 10) ? ok(parseInt(s, 10)) : err('זמן חייב להיות גדול מאפס');
   return parseTimeText(input);
 }
 

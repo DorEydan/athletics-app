@@ -7,6 +7,7 @@ import { CeremonyPage, Dashboard, EventAdminPage, JudgesPage, ManagePage, SetupP
 const ExportPage = lazy(() => import('./ExportPage'));
 const AthletesPage = lazy(() => import('./AthletesPage'));
 const ReviewPage = lazy(() => import('./ReviewPage'));
+const FormsPage = lazy(() => import('./FormsPage'));
 const LogPage = lazy(() => import('./LogPage'));
 
 export default function AdminRoutes() {
@@ -20,6 +21,7 @@ export default function AdminRoutes() {
         <Route path="review" element={<Suspense fallback={<Loading />}><ReviewPage /></Suspense>} />
         <Route path="judges" element={<JudgesPage />} />
         <Route path="log" element={<Suspense fallback={<Loading />}><LogPage /></Suspense>} />
+        <Route path="forms" element={<Suspense fallback={<Loading />}><FormsPage /></Suspense>} />
         <Route path="ceremony" element={<CeremonyPage />} />
         <Route path="export" element={<Suspense fallback={<Loading />}><ExportPage /></Suspense>} />
         <Route path="manage" element={<ManagePage />} />

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { dismissOutbox, subscribeOutbox, type OutboxItem } from '../firebase/outbox';
 import { persistenceDisabled } from '../firebase/init';
+import { DISCIPLINES } from '../data/disciplines';
+import { fieldLabel, value } from '../domain/auditLog';
+import type { Discipline } from '../domain/types';
 import { connectionState, subscribeConnection, type Connection } from '../firebase/connection';
 
 function useConnection(): Connection {
@@ -55,18 +58,27 @@ export function SyncBadge() {
   return <span className={`inline-block rounded-full border-2 px-3 py-1 text-sm font-bold ${cls}`}>{text}</span>;
 }
 
+/** "תוצאה: 58.40": what was typed, readable, so it can be written again. */
+function editText(i: OutboxItem): string {
+  if (i.field === '__deleted') return 'מחיקת השורה';
+  if (i.field === 'schoolId') return 'בית ספר';
+  const discipline = i.eventId.split('-')[0] as Discipline;
+  const text = Array.isArray(i.value) || i.value === null || typeof i.value !== 'object' ? value(i.field, i.value, DISCIPLINES[discipline] ?? { measure: 'time' }, new Map()) : JSON.stringify(i.value);
+  return `${fieldLabel(i.field)}: ${text}`;
+}
+
 /** Red banner for edits the server rejected (PLAN.md §8). */
-export function OutboxBanner() {
-  const items = useOutbox().filter((i) => i.failed);
+export function OutboxBanner({ waiting = false }: { /** Also what is still on its way: on screens where access was lost. */ waiting?: boolean }) {
+  const items = useOutbox().filter((i) => i.failed || waiting);
   if (!items.length) return null;
   return (
     <div className="my-3 rounded-lg border-2 border-red-600 bg-red-50 p-3 text-red-900">
-      <p className="font-bold">שינויים שלא נשמרו בשרת (ייתכן שהמקצה ננעל או שהקוד הוחלף). יש להעביר למנהל:</p>
+      <p className="font-bold">השרת לא קיבל את השינויים האלה. ייתכן שהמקצה הסתיים או ננעל, שהמספר בשורה הוחלף, או שהשורה נמחקה. בדקו את המקצה, ורשמו שוב מה שחסר או העבירו למטה:</p>
       <ul className="mt-2 space-y-2">
         {items.map((i) => (
           <li key={i.key} className="flex flex-wrap items-center gap-2">
             <span className="flex-1">
-              {i.label || i.entryId} · {i.eventId} · {i.field === '__deleted' ? 'מחיקה' : `${i.field}: ${JSON.stringify(i.value)}`}
+              {i.label || 'שורה'}, <b>{editText(i)}</b>
             </span>
             <button className="btn-ghost min-h-9 text-base underline" onClick={() => dismissOutbox(i.key)}>
               טופל, הסר

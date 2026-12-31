@@ -1,13 +1,14 @@
 import {
-  collection, deleteField, doc, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type DocumentData, type Firestore,
+  collection, deleteField, doc, getDocsFromServer, onSnapshot, query, runTransaction, serverTimestamp, waitForPendingWrites, where, writeBatch,
+  type DocumentData, type Firestore,
   type SnapshotMetadata,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { withTries } from '../domain/attempts';
+import { eventState, withTries } from '../domain/attempts';
 import { normalizeBib } from '../domain/roster';
 import type { CompEvent, Competition, Entry, RosterDoc, School, Station } from '../domain/types';
 import { getDb } from './init';
-import { confirmEdits, reconcileOutbox, recordEdit } from './outbox';
+import { confirmEdits, failEdits, outboxItems, reconcileOutbox, recordEdit } from './outbox';
 import { newListenerId, removeListener, reportListener } from './connection';
 
 export const USAGE_ID = '_usage';
@@ -153,7 +154,7 @@ export function useEvents(compId: string | null, station?: Station | null): Snap
             { includeMetadataChanges: true },
             (s) => {
               const data = s.docs.map((d) => withFullEntries({ entries: {}, ...d.data(), id: d.id } as CompEvent)).sort((a, b) => a.order - b.order);
-              if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) reconcileOutbox(data);
+              reconcileOutbox(compId, data, !s.metadata.fromCache && !s.metadata.hasPendingWrites);
               set({ data, loading: false, ...meta(s.metadata), error: null });
             },
             (e) => set({ data: [], loading: false, fromCache: false, pending: false, error: errMsg(e) }),
@@ -164,7 +165,46 @@ export function useEvents(compId: string | null, station?: Station | null): Snap
   );
 }
 
+/** Reads every event once, so a station that was never opened on this phone also works without a network. */
+export async function preloadEvents(compId: string): Promise<void> {
+  // also settles edits of stations that are not open now
+  const read = async () => {
+    const s = await getDocsFromServer(collection(getDb(), paths.events(compId)));
+    reconcileOutbox(compId, s.docs.map((d) => withFullEntries({ entries: {}, ...d.data(), id: d.id } as CompEvent)), !s.metadata.hasPendingWrites);
+    return s.metadata.hasPendingWrites;
+  };
+  // edits from before a reload are still on their way: look again once the server has answered them
+  if (await read() && outboxItems().length) void waitForPendingWrites(getDb()).then(read).catch(() => {});
+}
+
 // ---------------- writes ----------------
+
+/**
+ * Every judge write says which row it is about and whose row it was on this phone. The rules refuse it when the
+ * row was deleted or given to another child in the meantime: a result queued without a network must not land on
+ * someone else. HQ is not checked.
+ */
+type EditMark =
+  /** `marks`: what the row holds on this phone. Checked when it is deleted or gets another child, as the marks go along. */
+  | { kind: 'new' | 'row'; id: string; who: string; marks?: unknown }
+  | { kind: 'tie' }
+  /** `removed`: the rows this write takes out of the final. Refused once one of them holds a result. */
+  | { kind: 'final'; removed: string[] };
+/** `at` = now: a marker left in the document by an earlier write does not count. */
+const editMark = (m: EditMark) => ({ ...m, at: serverTimestamp() });
+/** Same expression as rowMarks() in firestore.rules. */
+const rowMarks = (e: Partial<Entry> | null | undefined) => [e?.tries ?? e?.hj ?? e?.result ?? null, e?.status ?? 'ok'];
+/** Same expression as rowOwner() in firestore.rules. */
+export const rowOwner = (e: Partial<Entry> | null | undefined) => (e?.bib || e?.schoolId || '') + (e?.review ? `/${e.name ?? ''}` : '');
+const rowLabel = (e: Partial<Entry> | null | undefined) => ({ bib: e?.bib ?? '', name: e?.name ?? '' });
+
+/** Sends the batch; a refusal goes to the red "not saved" box at once, with what was typed. */
+function commit(batch: ReturnType<typeof writeBatch>, edits: string[]): Promise<void> {
+  return batch.commit().then(() => confirmEdits(edits), (e) => {
+    failEdits(edits);
+    throw e;
+  });
+}
 
 export interface Actor {
   uid: string;
@@ -180,7 +220,8 @@ export type EntryPatch = Partial<Omit<Entry, 'createdAt' | 'updatedAt' | 'update
  */
 export function writeEntry(
   compId: string, eventId: string, entryId: string, patch: EntryPatch, actor: Actor,
-  opts: { before?: Partial<Entry> | null; isNew?: boolean; label?: string; clearTiebreak?: boolean; db?: Firestore } = {},
+  /** `who`: the row's owner, when the row this phone just wrote is not in `before` yet. */
+  opts: { before?: Partial<Entry> | null; who?: string; isNew?: boolean; label?: string; clearTiebreak?: boolean; db?: Firestore } = {},
 ): Promise<void> {
   const db = opts.db ?? getDb();
   const ref = doc(db, paths.event(compId, eventId));
@@ -197,37 +238,19 @@ export function writeEntry(
   if (opts.isNew) upd[`entries.${entryId}.createdAt`] = serverTimestamp();
   upd.updatedAt = serverTimestamp();
   upd.updatedBy = actor.uid;
+  upd.edit = editMark({ kind: opts.isNew ? 'new' : 'row', id: entryId, who: opts.who ?? rowOwner(opts.before), marks: rowMarks(opts.before) });
 
   const logged = attempts ? { ...plain, attempts } : plain;
   const batch = writeBatch(db);
   batch.update(ref, upd);
   batch.set(doc(collection(db, paths.audit(compId))), {
-    eventId, entryId, action: opts.isNew ? 'create' : 'update',
+    eventId, entryId, action: opts.isNew ? 'create' : 'update', row: rowLabel(opts.before ?? patch),
     before: opts.before ? pick(opts.before, Object.keys(logged)) : null,
     after: Object.fromEntries(Object.entries(logged).map(([k, v]) => [k, v ?? null])), by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
   // with attempts, the result on the server may rightly differ from what this phone knew
   const edits = Object.entries(stored).filter(([k]) => !(attempts && k === 'result')).map(([k, v]) => recordEdit({ compId, eventId, entryId, field: k, value: v ?? null, label: opts.label ?? '' }));
-  return batch.commit().then(() => confirmEdits(edits));
-}
-
-/** The judge's decision on one tie, in a single write: every tied row gets its order (1 first), or none does. */
-export function writeTiebreak(compId: string, eventId: string, order: { id: string; before: Entry }[], actor: Actor): Promise<void> {
-  const db = getDb();
-  const batch = writeBatch(db);
-  const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  const edits = order.map(({ id, before }, i) => {
-    upd[`entries.${id}.tiebreak`] = i + 1;
-    upd[`entries.${id}.updatedAt`] = serverTimestamp();
-    upd[`entries.${id}.updatedBy`] = actor.uid;
-    batch.set(doc(collection(db, paths.audit(compId))), {
-      eventId, entryId: id, action: 'update', before: pick(before, ['tiebreak']), after: { tiebreak: i + 1 },
-      by: actor.uid, byName: actor.name, at: serverTimestamp(),
-    });
-    return recordEdit({ compId, eventId, entryId: id, field: 'tiebreak', value: i + 1, label: before.name });
-  });
-  batch.update(doc(db, paths.event(compId, eventId)), upd);
-  return batch.commit().then(() => confirmEdits(edits));
+  return commit(batch, edits);
 }
 
 export function deleteEntry(compId: string, eventId: string, entryId: string, before: Entry, actor: Actor): Promise<void> {
@@ -235,16 +258,17 @@ export function deleteEntry(compId: string, eventId: string, entryId: string, be
   const batch = writeBatch(db);
   batch.update(doc(db, paths.event(compId, eventId)), {
     [`entries.${entryId}`]: deleteField(), updatedAt: serverTimestamp(), updatedBy: actor.uid,
+    edit: editMark({ kind: 'row', id: entryId, who: rowOwner(before), marks: rowMarks(before) }),
   });
   batch.set(doc(collection(db, paths.audit(compId))), {
-    eventId, entryId, action: 'delete', before: stripTimes(before), after: null, by: actor.uid, byName: actor.name, at: serverTimestamp(),
+    eventId, entryId, action: 'delete', row: rowLabel(before), before: stripTimes(before), after: null, by: actor.uid, byName: actor.name, at: serverTimestamp(),
   });
   const edit = recordEdit({ compId, eventId, entryId, field: '__deleted', value: null, label: before.name });
-  return batch.commit().then(() => confirmEdits([edit]));
+  return commit(batch, [edit]);
 }
 
-/** `reopen` marks a deliberate submitted -> open change (the rules refuse a stale automatic one). */
-export function setEventStatus(compId: string, eventId: string, status: CompEvent['status'], actor: Actor, reopen = false): Promise<void> {
+/** Simple status changes. Judges finish and reopen through submitEvent / reopenEvent. */
+export function setEventStatus(compId: string, eventId: string, status: CompEvent['status'], actor: Actor): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
   const upd: Record<string, unknown> = { status, updatedAt: serverTimestamp(), updatedBy: actor.uid };
@@ -252,7 +276,6 @@ export function setEventStatus(compId: string, eventId: string, status: CompEven
     upd.submittedBy = actor.uid;
     upd.submittedAt = serverTimestamp();
   }
-  if (reopen) upd.reopenedAt = serverTimestamp();
   batch.update(doc(db, paths.event(compId, eventId)), upd);
   batch.set(doc(collection(db, paths.audit(compId))), {
     eventId, action: `status:${status}`, by: actor.uid, byName: actor.name, at: serverTimestamp(),
@@ -260,42 +283,115 @@ export function setEventStatus(compId: string, eventId: string, status: CompEven
   return batch.commit();
 }
 
-/** Replace generated final entries (see domain/qualify.ts planFinalEntries). */
+const NEEDS_NETWORK_MS = 12_000;
+
+/**
+ * For the steps that decide something from the whole event (finish, open again, make the final): needs a network.
+ * First everything this phone wrote reaches the server, then the step is decided on what the server has now.
+ */
+async function online<T>(what: string, run: () => Promise<T>): Promise<T> {
+  const noNetwork = new Error(`${what}: צריך קליטה. התוצאות שמורות בטלפון. נסו שוב כשהסימן למעלה ירוק.`);
+  if (!navigator.onLine) throw noNetwork;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(noNetwork), NEEDS_NETWORK_MS); });
+  try {
+    await Promise.race([waitForPendingWrites(getDb()), late]);
+    return await run();
+  } catch (e) {
+    throw (e as { code?: string }).code === 'unavailable' ? noNetwork : e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const eventFrom = (id: string, d: DocumentData | undefined) => withFullEntries({ entries: {}, ...d, id } as CompEvent);
+
+const CHANGED = 'הנתונים השתנו בינתיים, ולכן כלום לא נכתב. בדקו את המסך ונסו שוב.';
+
+/** Finishes an event exactly as the judge saw it (`seen`): a refused edit or another phone's change stops it. */
+export function submitEvent(compId: string, seen: CompEvent, actor: Actor): Promise<void> {
+  const db = getDb();
+  return online('סיום מקצה', () => runTransaction(db, async (tx) => {
+    const ref = doc(db, paths.event(compId, seen.id));
+    if (eventState(eventFrom(seen.id, (await tx.get(ref)).data())) !== eventState(seen)) throw new Error(CHANGED);
+    tx.update(ref, { status: 'submitted', submittedBy: actor.uid, submittedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: actor.uid });
+    tx.set(doc(collection(db, paths.audit(compId))), { eventId: seen.id, action: 'status:submitted', by: actor.uid, byName: actor.name, at: serverTimestamp() });
+  }));
+}
+
+/** The judge's decision on one tie: the tied rows in their order (first = 1), if nothing changed since it was shown. */
+export function writeTiebreak(compId: string, seen: CompEvent, order: string[], actor: Actor): Promise<void> {
+  const db = getDb();
+  return online('הכרעת שוויון', () => runTransaction(db, async (tx) => {
+    const ref = doc(db, paths.event(compId, seen.id));
+    if (eventState(eventFrom(seen.id, (await tx.get(ref)).data())) !== eventState(seen)) throw new Error(CHANGED);
+    const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid, edit: editMark({ kind: 'tie' }) };
+    order.forEach((id, i) => {
+      const before = seen.entries[id];
+      upd[`entries.${id}.tiebreak`] = i + 1;
+      upd[`entries.${id}.updatedAt`] = serverTimestamp();
+      upd[`entries.${id}.updatedBy`] = actor.uid;
+      tx.set(doc(collection(db, paths.audit(compId))), {
+        eventId: seen.id, entryId: id, action: 'update', row: rowLabel(before), before: pick(before, ['tiebreak']), after: { tiebreak: i + 1 },
+        by: actor.uid, byName: actor.name, at: serverTimestamp(),
+      });
+    });
+    tx.update(ref, upd);
+  }));
+}
+
+/** Opens a finished event again, only if it is still finished when this reaches the server. */
+export function reopenEvent(compId: string, eventId: string, actor: Actor): Promise<void> {
+  const db = getDb();
+  return online('פתיחת מקצה', () => runTransaction(db, async (tx) => {
+    const ref = doc(db, paths.event(compId, eventId));
+    if ((await tx.get(ref)).data()?.status !== 'submitted') return;
+    tx.update(ref, { status: 'open', reopenedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: actor.uid });
+    tx.set(doc(collection(db, paths.audit(compId))), { eventId, action: 'status:open', by: actor.uid, byName: actor.name, at: serverTimestamp() });
+  }));
+}
+
+export interface FinalPlan { set: Record<string, Entry>; remove: string[]; keep: string[] }
+
+/**
+ * Writes the list of the final (see domain/qualify.ts planFinalEntries), all of it or nothing.
+ * Only if the heats and the final are still what the plan was made from.
+ */
 export function applyFinalPlan(
-  compId: string, finalId: string, plan: { set: Record<string, Entry>; remove: string[]; keep: string[] }, actor: Actor,
+  compId: string, final: CompEvent, heats: CompEvent[], { set, remove, keep }: FinalPlan, actor: Actor,
   /** copyTimes: the plan holds the heat times, write them too. submit: also close the final. */
   { copyTimes, submit }: { copyTimes: boolean; submit: boolean },
 ): Promise<void> {
   const db = getDb();
-  const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  for (const [id, e] of Object.entries(plan.set)) {
-    if (!copyTimes && plan.keep.includes(id)) {
-      // already in the final: refresh who they are, never their result or status
-      const { result: _r, status: _s, ...identity } = e;
-      for (const [k, v] of Object.entries(identity)) upd[`entries.${id}.${k}`] = v;
-    } else upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
-  }
-  // Rules let a judge remove at most one entry per write: first removal here, the rest one by one.
-  const [firstRemove, ...moreRemoves] = plan.remove;
-  if (firstRemove) upd[`entries.${firstRemove}`] = deleteField();
-  const ref = doc(db, paths.event(compId, finalId));
-  const extra = moreRemoves.map((id) => updateDoc(ref, { [`entries.${id}`]: deleteField(), updatedAt: serverTimestamp(), updatedBy: actor.uid }));
-  if (submit) {
-    upd.status = 'submitted';
-    upd.submittedBy = actor.uid;
-    upd.submittedAt = serverTimestamp();
-  } else if (copyTimes) {
-    // new times with something left to decide: a final that was already closed opens again
-    upd.status = 'open';
-    upd.reopenedAt = serverTimestamp();
-  }
-  const batch = writeBatch(db);
-  batch.update(ref, upd);
-  batch.set(doc(collection(db, paths.audit(compId))), {
-    eventId: finalId, action: 'generateFinal', after: { count: Object.keys(plan.set).length, removed: plan.remove.length, submit },
-    by: actor.uid, byName: actor.name, at: serverTimestamp(),
-  });
-  return Promise.all([batch.commit(), ...extra]).then(() => undefined);
+  return online('רשימת גמר', () => runTransaction(db, async (tx) => {
+    const ref = doc(db, paths.event(compId, final.id));
+    for (const seen of [...heats, final]) {
+      if (eventState(eventFrom(seen.id, (await tx.get(doc(db, paths.event(compId, seen.id)))).data())) !== eventState(seen)) throw new Error(CHANGED);
+    }
+    const upd: Record<string, unknown> = { updatedAt: serverTimestamp(), updatedBy: actor.uid, edit: editMark({ kind: 'final', removed: remove }) };
+    for (const [id, e] of Object.entries(set)) {
+      if (!copyTimes && keep.includes(id)) {
+        // already in the final: refresh who they are, never their result or status
+        const { result: _r, status: _s, ...identity } = e;
+        for (const [k, v] of Object.entries(identity)) upd[`entries.${id}.${k}`] = v;
+      } else upd[`entries.${id}`] = { ...e, updatedAt: serverTimestamp(), updatedBy: actor.uid };
+    }
+    for (const id of remove) upd[`entries.${id}`] = deleteField();
+    if (submit) {
+      upd.status = 'submitted';
+      upd.submittedBy = actor.uid;
+      upd.submittedAt = serverTimestamp();
+    } else if (copyTimes) {
+      // new times with something left to decide: a final that was already closed opens again
+      upd.status = 'open';
+      upd.reopenedAt = serverTimestamp();
+    }
+    tx.update(ref, upd);
+    tx.set(doc(collection(db, paths.audit(compId))), {
+      eventId: final.id, action: 'generateFinal', after: { count: Object.keys(set).length, removed: remove.length, submit, bibs: Object.values(set).map((e) => e.bib ?? '') },
+      by: actor.uid, byName: actor.name, at: serverTimestamp(),
+    });
+  }));
 }
 
 /** Add a pasted start list to one event in a single write. */

@@ -5,7 +5,7 @@ import { ensureAnonymous, isAdminUser, useUser } from '../../firebase/auth';
 import { getDb } from '../../firebase/init';
 import { normalizeCode, paths } from '../../firebase/db';
 import { ErrorBox, Page } from '../../components/ui';
-import { InAppBrowserBanner } from '../../components/SyncStatus';
+import { InAppBrowserBanner, OutboxBanner } from '../../components/SyncStatus';
 
 const NAME_KEY = 'athletics.judgeName';
 
@@ -46,6 +46,7 @@ export default function Join() {
   return (
     <Page title="כניסת שופט" back="/">
       <InAppBrowserBanner />
+      <OutboxBanner />
       {isAdminUser(user) && (
         <div className="my-3 rounded-lg border-2 border-brand bg-brand-soft p-3">
           אתם מחוברים כמנהל. אין צורך בקוד – אפשר לערוך כל מקצה ממסך הניהול.

@@ -45,6 +45,9 @@ export function useDraft(value: string, commit: (v: string) => void, delay = 150
     }
   }, [value]);
 
+  // the field is gone, or belongs to another child now: what was half typed is not saved later
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
   const flush = (v = draft) => {
     window.clearTimeout(timer.current);
     if (v !== last.current) {
@@ -143,6 +146,11 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
   const [sec, setSec] = useState(parts.sec);
   const [error, setError] = useState<string | null>(null);
   const focused = useRef(0);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
 
   useEffect(() => {
     if (focused.current === 0) {
@@ -172,7 +180,7 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
     onBlur: () => {
       focused.current -= 1;
       // commit after focus moved between the two inputs settles
-      window.setTimeout(() => focused.current === 0 && commit(), 0);
+      window.setTimeout(() => !gone.current && focused.current === 0 && commit(), 0);
     },
     onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && focusNextResult(e.target as HTMLInputElement),
   };
@@ -180,9 +188,9 @@ export function TimeMinSecField({ value, onCommit }: { value: number | null; onC
     <div>
       <span className="mb-1 block text-sm text-slate-600">זמן (דקות | שניות)</span>
       <div className="flex items-center gap-1" dir="ltr">
-        <input className={`field w-16 text-center ${error ? 'field-error' : ''}`} data-result="" enterKeyHint="next" inputMode="numeric" placeholder="1" value={min} onChange={(e) => setMin(e.target.value)} {...handlers} />
+        <input className={`field w-16 text-center ${error ? 'field-error' : ''}`} data-result="" aria-label="דקות" enterKeyHint="next" inputMode="numeric" placeholder="1" value={min} onChange={(e) => setMin(e.target.value)} {...handlers} />
         <span className="text-2xl font-bold">:</span>
-        <input className={`field w-28 text-center ${error ? 'field-error' : ''}`} data-result="" enterKeyHint="next" inputMode="decimal" placeholder="05.32" value={sec} onChange={(e) => setSec(e.target.value)} {...handlers} />
+        <input className={`field w-28 text-center ${error ? 'field-error' : ''}`} data-result="" aria-label="שניות" enterKeyHint="next" inputMode="decimal" placeholder="05.32" value={sec} onChange={(e) => setSec(e.target.value)} {...handlers} />
       </div>
       {error && <span className="mt-1 block text-sm font-semibold text-red-700">{error}</span>}
     </div>
@@ -234,7 +242,7 @@ export function AttemptsField({ attempts, count, onCommit }: { attempts: Attempt
               />
             )}
             {a !== 'X' && (
-              <button type="button" className="rounded border border-red-300 py-1 text-sm font-semibold text-red-700" onClick={() => set(i, 'X')}>
+              <button type="button" className="min-h-11 rounded border border-red-300 py-1 text-base font-semibold text-red-700" aria-label={`ניסיון ${i + 1}: פסילה`} onClick={() => set(i, 'X')}>
                 פסילה X
               </button>
             )}
@@ -254,6 +262,7 @@ function AttemptInput({ value, onCommit, error, round }: { value: number | null;
         inputMode="decimal"
         enterKeyHint="next"
         data-result={String(round)}
+        aria-label={`ניסיון ${round}, במטרים`}
         placeholder="3.45"
         value={d.value}
         onChange={(e) => d.onChange(e.target.value)}

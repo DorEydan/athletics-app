@@ -37,6 +37,7 @@ const NAV: [string, string][] = [
   ['/admin/review', 'לבדיקה'],
   ['/admin/judges', 'שופטים'],
   ['/admin/log', 'יומן'],
+  ['/admin/forms', 'טפסים'],
   ['/admin/ceremony', 'טקס'],
   ['/admin/export', 'ייצוא'],
   ['/admin/manage', 'תחרויות'],
@@ -69,12 +70,12 @@ function AdminShell({ user }: { user: User }) {
 
   return (
     <>
-      <div className="no-print sticky top-0 z-10 border-b-2 border-slate-200 bg-white">
+      <div className="no-print z-10 border-b-2 border-slate-200 bg-white sm:sticky sm:top-0">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-3 py-2">
-          <span className="font-bold text-brand">🏆 {comp.data?.name ?? 'אין תחרות פעילה'}</span>
-          <nav className="flex flex-1 flex-wrap gap-1">
+          <span className="w-full truncate font-bold text-brand sm:w-auto">🏆 {comp.data?.name ?? 'אין תחרות פעילה'}</span>
+          <nav className="-mx-3 flex w-[calc(100%+1.5rem)] gap-1 overflow-x-auto px-3 sm:mx-0 sm:w-auto sm:flex-1 sm:flex-wrap sm:px-0">
             {NAV.map(([to, label]) => (
-              <NavLink key={to} to={to} end className={({ isActive }) => `rounded-lg px-3 py-1 font-semibold ${isActive ? 'bg-brand text-white' : 'text-slate-700'}`}>
+              <NavLink key={to} to={to} end className={({ isActive }) => `flex min-h-11 shrink-0 items-center rounded-lg px-3 py-1 font-semibold sm:min-h-9 ${isActive ? 'bg-brand text-white' : 'text-slate-700'}`}>
                 {label}{to === '/admin/review' && review.length > 0 && ` (${review.length})`}
               </NavLink>
             ))}
@@ -100,7 +101,6 @@ function AdminShell({ user }: { user: User }) {
 
 function AdminSignIn({ user }: { user: User | null }) {
   const [password, setPassword] = useState('');
-  const [backup, setBackup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,11 +109,11 @@ function AdminSignIn({ user }: { user: User | null }) {
     setError(null);
     setBusy(true);
     try {
-      await signInOwner(password, backup);
+      await signInOwner(password, false);
     } catch (err) {
       const code = (err as { code?: string }).code ?? '';
       setError(
-        code === 'auth/too-many-requests' ? 'יותר מדי ניסיונות. המתינו כמה דקות או השתמשו בחשבון הרזרבי.'
+        code === 'auth/too-many-requests' ? 'יותר מדי ניסיונות. המתינו כמה דקות ונסו שוב.'
         : code === 'auth/network-request-failed' ? 'אין רשת'
         : 'הסיסמה שגויה',
       );
@@ -129,10 +129,6 @@ function AdminSignIn({ user }: { user: User | null }) {
         <label className="block">
           <span className="mb-1 block">סיסמת מנהל</span>
           <input type="password" className="field" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
-          חשבון רזרבי
         </label>
         <button className="btn-primary w-full" disabled={busy || !password}>
           {busy ? 'מתחבר…' : 'כניסה'}

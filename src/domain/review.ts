@@ -1,6 +1,6 @@
 /** Everything about who is registered that HQ has to settle before the results are final. */
 import { isRelay } from '../data/disciplines';
-import { compareBibs, normalizeBib, type RosterHit, type RosterIndex } from './roster';
+import { categoryMismatch, compareBibs, normalizeBib, type RosterHit, type RosterIndex } from './roster';
 import { bibsOverLimit, sportsByBib, type SportsExceptions } from './sports';
 import type { CompEvent, Discipline, Entry } from './types';
 
@@ -16,6 +16,8 @@ export type ReviewItem =
   | { kind: 'swapped'; bib: string; hit?: RosterHit; rows: ReviewRow[] }
   /** The row says another name or school than the list. */
   | { kind: 'differs'; bib: string; hit: RosterHit; rows: ReviewRow[] }
+  /** Listed for another grade or gender than the event's. */
+  | { kind: 'category'; bib: string; hit: RosterHit; rows: ReviewRow[] }
   /** A number that is not in the list of athletes. */
   | { kind: 'unlisted'; bib: string; rows: ReviewRow[] };
 
@@ -34,6 +36,7 @@ export function reviewQueue(events: CompEvent[], roster: RosterIndex, exceptions
   }));
   const swapped: ReviewItem[] = [];
   const differs: ReviewItem[] = [];
+  const category: ReviewItem[] = [];
   const unlisted = new Map<string, ReviewRow[]>();
   for (const r of rows) {
     const bib = r.entry.bib!;
@@ -41,9 +44,10 @@ export function reviewQueue(events: CompEvent[], roster: RosterIndex, exceptions
     if (r.entry.review === 'checked') continue;
     if (r.entry.review === 'swapped') swapped.push({ kind: 'swapped', bib, hit, rows: [r] });
     else if (hit && (hit.athlete.name !== r.entry.name || hit.schoolId !== r.entry.schoolId)) differs.push({ kind: 'differs', bib, hit, rows: [r] });
+    else if (hit && categoryMismatch(hit.athlete, r.event)) category.push({ kind: 'category', bib, hit, rows: [r] });
     // without a list nothing can be missing from it
     else if (!hit && roster.size) unlisted.set(bib, [...(unlisted.get(bib) ?? []), r]);
   }
   const byBib = (a: ReviewItem, b: ReviewItem) => compareBibs(a.bib, b.bib);
-  return [...sports, ...swapped.sort(byBib), ...differs.sort(byBib), ...[...unlisted].map(([bib, list]): ReviewItem => ({ kind: 'unlisted', bib, rows: list })).sort(byBib)];
+  return [...sports, ...swapped.sort(byBib), ...differs.sort(byBib), ...category.sort(byBib), ...[...unlisted].map(([bib, list]): ReviewItem => ({ kind: 'unlisted', bib, rows: list })).sort(byBib)];
 }

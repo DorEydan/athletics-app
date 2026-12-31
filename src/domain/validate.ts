@@ -1,5 +1,6 @@
 import { DISCIPLINES, HEAT_SIZE_60 } from '../data/disciplines';
 import { entryLabel } from './format';
+import { hjMarksAfterOut } from './highJump';
 import { effectiveEntry } from './rank';
 import { categoryMismatch, type RosterIndex } from './roster';
 import { sportsText } from './sports';
@@ -22,6 +23,7 @@ export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map(), ov
     const { result } = effectiveEntry(e, ev);
     if (result !== null && (result < lo || result > hi)) out.push({ entryId: id, message: 'תוצאה חריגה – לבדוק' });
     if (!e.schoolId) out.push({ entryId: id, message: 'חסר בית ספר' });
+    if (e.hj && hjMarksAfterOut(e.hj)) out.push({ entryId: id, message: 'יש סימון מעל הגובה שבו הודח. הוא לא נספר, בדקו את הכרטיס' });
     if (e.lane) {
       const key = `${e.heat ?? 0}/${e.lane}`;
       if (seenLanes.has(key)) out.push({ entryId: id, message: `מסלול ${e.lane}${e.heat ? ` במקצה ${e.heat}` : ''} תפוס פעמיים` });
@@ -55,9 +57,17 @@ export function eventWarnings(ev: CompEvent, roster: RosterIndex = new Map(), ov
   return out;
 }
 
-/** Problems that block submitting: a child without a bib, the same bib twice, too many entries from one school. */
+/** Problems that block submitting: no school, a child without a bib, the same bib twice, too many entries from one school. */
 export function blockingProblems(ev: CompEvent, schoolName: Map<string, string>): string[] {
-  return [...bibProblems(ev), ...schoolLimitProblems(ev, schoolName)];
+  return [...schoolProblems(ev, schoolName), ...bibProblems(ev), ...schoolLimitProblems(ev, schoolName)];
+}
+
+/** Without a school the points go nowhere. */
+function schoolProblems(ev: CompEvent, schoolName: Map<string, string>): string[] {
+  return Object.values(ev.entries)
+    // an empty map = the schools are not loaded yet
+    .filter((e) => !e.schoolId || (schoolName.size > 0 && !schoolName.has(e.schoolId)))
+    .map((e) => (ev.discipline === 'relay6x60' ? 'יש נבחרת בלי בית ספר. בחרו בית ספר' : `חסר בית ספר: ${entryLabel(e)}`));
 }
 
 function bibProblems(ev: CompEvent): string[] {
@@ -89,9 +99,22 @@ export function missingResults(ev: CompEvent, schoolName: Map<string, string>): 
       return eff.status === 'ok' && eff.result === null;
     })
     .sort((a, b) => (a.heat ?? 0) - (b.heat ?? 0) || (a.lane ?? 0) - (b.lane ?? 0));
-  if (!missing.length) return [];
   const label = (e: (typeof missing)[number]) =>
     ev.discipline === 'relay6x60' ? (schoolName.get(e.schoolId) ?? '?') : entryLabel(e);
-  const names = missing.slice(0, 6).map(label).join(', ') + (missing.length > 6 ? ` ועוד ${missing.length - 6}` : '');
-  return [`חסרה תוצאה ל-${missing.length}: ${names}. רשמו תוצאה, סמנו "לא התחיל", או מחקו שורה ריקה.`];
+  const names = (list: typeof missing) => list.slice(0, 6).map(label).join(', ') + (list.length > 6 ? ` ועוד ${list.length - 6}` : '');
+  const out: string[] = [];
+  if (missing.length) out.push(`חסרה תוצאה ל-${missing.length}: ${names(missing)}. רשמו תוצאה, סמנו "לא התחיל", או מחקו שורה ריקה.`);
+  const half = halfTaken(ev);
+  if (half.length) out.push(`חסר ניסיון ל-${half.length}: ${names(half)}. רשמו תוצאה, או "פסילה X" למי שלא ניצל את הניסיון.`);
+  return out;
+}
+
+/** Long jump and shot: a result, but not every attempt was filled. */
+function halfTaken(ev: CompEvent) {
+  if (ev.discipline !== 'longJump' && ev.discipline !== 'shotPut') return [];
+  const count = ev.attemptsCount ?? 2;
+  return Object.values(ev.entries).filter((e) => {
+    const eff = effectiveEntry(e, ev);
+    return eff.status === 'ok' && eff.result !== null && Array.from({ length: count }, (_, i) => e.attempts?.[i] ?? null).includes(null);
+  });
 }

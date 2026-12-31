@@ -63,4 +63,17 @@ textarea {
   .print-break {
     break-before: page;
   }
+  .paper-form + .paper-form {
+    break-before: page;
+  }
+  .paper-form-wide {
+    page: wide;
+  }
+}
+
+@page {
+  margin: 12mm;
+}
+@page wide {
+  size: A4 landscape;
 }

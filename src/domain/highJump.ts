@@ -23,7 +23,9 @@ const cleared = (c: HjCell) => c === 'O' || c === 'XO';
 
 export function hjSummary(card: HjCard): HjSummary {
   const cells = Object.entries(card).map(([h, c]) => [Number(h), c] as const);
-  const heights = cells.filter(([, c]) => cleared(c)).map(([h]) => h);
+  // a corrected card may still hold marks above the height where the child is out: they do not count
+  const outAt = Math.min(...cells.filter(([, c]) => c === 'XX').map(([h]) => h));
+  const heights = cells.filter(([h, c]) => cleared(c) && h < outAt).map(([h]) => h);
   const best = heights.length ? Math.max(...heights) : null;
   return {
     best,
@@ -42,6 +44,12 @@ export function hjPress(cell: HjCell | undefined, key: HjKey): HjCell | null {
 /** Remove the last mark. undefined = the cell is empty again. */
 export function hjUndo(cell: HjCell): HjCell | undefined {
   return cell.length === 2 ? 'X' : undefined;
+}
+
+/** Marks left above the height where the child is out, after a correction. */
+export function hjMarksAfterOut(card: HjCard): boolean {
+  const outAt = Math.min(...Object.entries(card).filter(([, c]) => c === 'XX').map(([h]) => Number(h)));
+  return Object.keys(card).some((h) => Number(h) > outAt);
 }
 
 /** Out of the competition below this height. */

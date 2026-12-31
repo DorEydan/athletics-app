@@ -8,9 +8,9 @@ import { eventTitle, usesMinutes } from '../../data/disciplines';
 import { entryLabel, formatResult, STATUS_LABEL } from '../../domain/format';
 import { parseSprintTime, parseTimeParts } from '../../domain/parse';
 import type { CompEvent, Entry, Station } from '../../domain/types';
-import { setEventStatus, useEvents, writeEntry } from '../../firebase/db';
+import { rowOwner, setEventStatus, useEvents, writeEntry } from '../../firebase/db';
 import { ErrorBox, Loading, Page } from '../../components/ui';
-import { useJudgeCtx } from './JudgePages';
+import { NotOnPhone, useJudgeCtx } from './JudgePages';
 
 const KEY = 'athletics.myLane';
 
@@ -72,6 +72,8 @@ export function LanePage() {
       {events.error && <ErrorBox>אין גישה. ייתכן שהקוד הוחלף.</ErrorBox>}
       {events.loading ? (
         <Loading />
+      ) : !events.data.length && events.fromCache ? (
+        <NotOnPhone />
       ) : !lane ? (
         <p>בחרו את מספר המסלול שאתם מודדים.</p>
       ) : !run ? (
@@ -89,7 +91,7 @@ export function LanePage() {
           {saved && !saveError && <div className="mb-3 rounded-lg border-2 border-green-600 bg-green-50 p-2 font-semibold text-green-900">✔ נרשם: {saved}</div>}
           <TimeCard
             // another child on this row: a time typed for the previous one must not stay
-            key={`${run.key}/${run.entry.bib ?? ''}`}
+            key={`${run.key}/${rowOwner(run.entry)}`}
             focus={!!saved}
             run={run}
             school={schools.find((s) => s.id === run.entry.schoolId)?.name ?? '?'}
@@ -123,7 +125,7 @@ function TimeCard({ run, school, onSave, onFocus, focus }: {
   const [min, setMin] = useState('');
   const [sec, setSec] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const locked = run.event.status === 'locked';
+  const locked = run.event.status === 'locked' || run.event.status === 'submitted';
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,7 +154,7 @@ function TimeCard({ run, school, onSave, onFocus, focus }: {
         <input className="field w-40 text-center text-3xl" inputMode="decimal" placeholder={minutes ? '05.32' : '9.85'} aria-label="שניות" autoFocus={focus && !minutes} enterKeyHint="done" value={sec} onChange={(e) => setSec(e.target.value)} disabled={locked} />
       </div>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {locked && <ErrorBox>המקצה נעול. לתיקון יש לפנות למנהל.</ErrorBox>}
+      {locked && <ErrorBox>{run.event.status === 'locked' ? 'המקצה נעול. לתיקון יש לפנות למנהל.' : 'המקצה הסתיים. לתיקון פותחים אותו מחדש במסך של המקצה.'}</ErrorBox>}
       <button className="btn-primary min-h-16 w-full text-xl" disabled={locked || !sec.trim()}>שמור והבא</button>
       <div className="flex gap-2">
         {(['DNS', 'DNF', 'DQ'] as const).map((s) => (

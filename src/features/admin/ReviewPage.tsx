@@ -15,6 +15,7 @@ const GROUPS: { kind: ReviewItem['kind']; title: string; help: string }[] = [
   { kind: 'sports', title: 'יותר משני ענפים', help: "350 מ' ושליחים לא נספרים, וגם לא \"לא התחיל\". מאשרים חריגה, או מסירים מאחד המקצים." },
   { kind: 'swapped', title: 'השופט סימן "זה ילד אחר"', help: 'של מי התוצאה? "להשאיר" לא משנה את רשימת המתחרים. ילד חדש מוסיפים במסך המתחרים על מספר פנוי.' },
   { kind: 'differs', title: 'שונה מרשימת המתחרים', help: 'השם או בית הספר במקצה לא זהים לרשימה.' },
+  { kind: 'category', title: 'ילד מקטגוריה אחרת', help: 'לפי רשימת המתחרים, הכיתה או המין לא מתאימים למקצה.' },
   { kind: 'unlisted', title: 'מספר שלא ברשימת המתחרים', help: 'מוסיפים לרשימה. השם יתמלא גם בשורות שאין בהן שם.' },
 ];
 
@@ -83,6 +84,16 @@ export default function ReviewPage() {
                         <div className="mt-1 flex flex-wrap gap-2">
                           {i.hit && <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => takeFromRoster({ ...i, hit: i.hit! })}>התוצאה של {i.hit.athlete.name}</button>}
                           <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => write(i.rows[0], { review: 'checked' }, `${i.bib}: נשאר ${i.rows[0].entry.name || 'כמו שהוא'}`)}>התוצאה של {i.rows[0].entry.name || 'ילד בלי שם'}, להשאיר</button>
+                        </div>
+                      </>
+                    )}
+                    {i.kind === 'category' && (
+                      <>
+                        <ul>{i.rows.map((r) => rowLine(r, true))}</ul>
+                        <p>ברשימה: {athleteCategory(i.hit.athlete)}</p>
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          <button type="button" className="min-h-11 rounded-lg border-2 border-red-300 px-3 text-red-700 active:bg-red-50" onClick={() => remove(i.rows[0])}>הסר מהמקצה</button>
+                          <button type="button" className="btn-secondary min-h-11 text-base" onClick={() => write(i.rows[0], { review: 'checked' }, `${i.bib}: נשאר במקצה`)}>להשאיר במקצה</button>
                         </div>
                       </>
                     )}

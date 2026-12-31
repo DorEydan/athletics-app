@@ -97,8 +97,10 @@ service cloud.firestore {
 
       match /audit/{a} {
         allow read, delete: if isAdmin();
-        allow create: if (isAdmin()
+        // records of a restored backup keep their own author and time, and are marked as restored
+        allow create: if (isAdmin() && request.resource.data.get('restored', false) == true) || (isAdmin()
               || (isJudge(c)
+                  && !('restored' in request.resource.data)
                   && request.resource.data.byName == get(judgePath()).data.name
                   && request.resource.data.action in ['create', 'update', 'delete', 'generateFinal', 'status:open', 'status:submitted']))
           && request.resource.data.by == request.auth.uid
@@ -106,16 +108,57 @@ service cloud.firestore {
       }
     }
 
+    // Whose row it is: the bib, or the school for a relay team. Same as rowOwner() in src/firebase/db.ts.
+    function rowOwner(row) {
+      return (row.get('bib', '') != '' ? row.bib : row.get('schoolId', ''))
+        // "another child" wears this number
+        + (row.get('review', '') != '' ? '/' + row.get('name', '') : '');
+    }
+
+    // Same as rowMarks() in src/firebase/db.ts.
+    function rowMarks(row) {
+      return ['tries' in row ? row.tries : ('hj' in row ? row.hj : row.get('result', null)), row.get('status', 'ok')];
+    }
+
+    // Row i of the list may leave the final: it is not there any more, or nothing was recorded for it.
+    function idle(ids, i) {
+      return ids.size() <= i || !(ids[i] in resource.data.entries)
+        || (resource.data.entries[ids[i]].get('result', null) == null && resource.data.entries[ids[i]].get('status', 'ok') == 'ok');
+    }
+
+    // What a judge may do to the rows in one write. `edit` names the row and whose it was on the judge's phone, so
+    // a result queued without a network is refused when HQ has deleted the row or given it to another child.
+    function entriesChange(edit, rows) {
+      return rows.affectedKeys().size() == 0
+        || (resource.data.status in ['scheduled', 'open']
+          && edit.get('at', null) == request.time
+          && ((edit.kind == 'new'
+                && rows.affectedKeys().hasOnly([edit.id])
+                && rows.addedKeys().hasOnly([edit.id]) && rows.addedKeys().size() == 1)
+            || (edit.kind == 'row'
+                && rows.affectedKeys().hasOnly([edit.id])
+                && rows.addedKeys().size() == 0
+                && rowOwner(resource.data.entries[edit.id]) == edit.who
+                // deleting a row, or giving it with its marks to another child: only if these are the marks the judge saw
+                && ((rows.removedKeys().size() == 0 && rowOwner(request.resource.data.entries[edit.id]) == edit.who)
+                  || rowMarks(resource.data.entries[edit.id]) == edit.get('marks', [])))
+            || (edit.kind == 'tie' && rows.addedKeys().size() == 0 && rows.removedKeys().size() == 0)
+            || (edit.kind == 'final' && resource.data.get('round', '') == 'final'
+                && edit.removed.size() <= 8 && rows.removedKeys().hasOnly(edit.removed)
+                // a time that another phone wrote a moment ago is not thrown away
+                && idle(edit.removed, 0) && idle(edit.removed, 1) && idle(edit.removed, 2) && idle(edit.removed, 3)
+                && idle(edit.removed, 4) && idle(edit.removed, 5) && idle(edit.removed, 6) && idle(edit.removed, 7))));
+    }
+
     function judgeEventUpdate() {
       return resource.data.status != 'locked'
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt', 'reopenedAt'])
+             .hasOnly(['entries', 'status', 'updatedAt', 'updatedBy', 'submittedBy', 'submittedAt', 'reopenedAt', 'edit'])
         && (request.resource.data.status == resource.data.status
             || request.resource.data.status in ['open', 'submitted'])
         && request.resource.data.entries is map
         && request.resource.data.entries.size() <= 200
-        // a judge removes at most one entry per write (no mass wipe)
-        && request.resource.data.entries.diff(resource.data.entries).removedKeys().size() <= 1
+        && entriesChange(request.resource.data.get('edit', {}), request.resource.data.entries.diff(resource.data.entries))
         // reopening a submitted event must be deliberate: a stale offline "open" is refused
         && (!(resource.data.status == 'submitted' && request.resource.data.status == 'open')
             || request.resource.data.get('reopenedAt', null) == request.time)

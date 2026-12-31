@@ -40,23 +40,33 @@ function emulatorHost(): string {
 }
 
 /**
- * Firestore with offline persistence for judges/admin.
- * The public board passes persistent=false (memory cache, lighter).
- * First call wins (Firestore settings cannot change after init).
+ * Firestore for the public board: memory cache, no sign-in. Its own app, because settings cannot change after
+ * init: a phone that opened the board first would otherwise judge without offline storage.
  */
-export function getDb(persistent = true): Firestore {
+let boardDb: Firestore | undefined;
+export function getBoardDb(): Firestore {
+  if (boardDb) return boardDb;
+  boardDb = initializeFirestore(initializeApp(firebaseConfig, 'board'), { ...sameOrigin(), localCache: memoryLocalCache() });
+  if (USE_EMULATORS && !EMULATOR_SAME_ORIGIN) connectFirestoreEmulator(boardDb, emulatorHost(), 8080);
+  return boardDb;
+}
+
+const sameOrigin = () => (EMULATOR_SAME_ORIGIN && typeof window !== 'undefined'
+  ? { host: window.location.host, ssl: window.location.protocol === 'https:' }
+  : {});
+
+/** Firestore with offline persistence for judges and HQ. */
+export function getDb(): Firestore {
   if (db) return db;
   const a = getFbApp();
-  const origin = EMULATOR_SAME_ORIGIN && typeof window !== 'undefined'
-    ? { host: window.location.host, ssl: window.location.protocol === 'https:' }
-    : {};
-  if (persistent && typeof indexedDB !== 'undefined') {
+  const origin = sameOrigin();
+  if (typeof indexedDB !== 'undefined') {
     try {
       db = initializeFirestore(a, { ...origin, localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
     } catch {
       persistenceDisabled = true;
     }
-  } else if (persistent) {
+  } else {
     persistenceDisabled = true;
   }
   db ??= initializeFirestore(a, { ...origin, localCache: memoryLocalCache() });

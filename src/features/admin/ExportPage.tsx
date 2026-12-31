@@ -4,7 +4,7 @@ import { formatResult, STATUS_LABEL } from '../../domain/format';
 import { describeAudit } from '../../domain/auditLog';
 import { hjHistory } from '../../domain/highJump';
 import { rankEvent } from '../../domain/rank';
-import { computeStandings } from '../../domain/standings';
+import { computeStandings, isClosed } from '../../domain/standings';
 import type { Discipline } from '../../domain/types';
 import { newWorkbook } from '../../components/excel';
 import { ErrorBox, Page } from '../../components/ui';
@@ -53,11 +53,11 @@ export default function ExportPage() {
             name: e.discipline === 'relay6x60' ? `${school}${x.entry.name ? ` (${x.entry.name})` : ''}` : x.entry.name,
             school, result: formatResult(e.measure, x.result),
             attempts: x.entry.hj ? hjHistory(x.entry.hj) : x.entry.attempts?.map((a) => (a === null ? '-' : a === 'X' ? 'X' : formatResult('distance', a).replace(" מ'", ''))).join(' | ') ?? '',
-            status: x.shared ? 'מקום משותף' : STATUS_LABEL[x.status], points: x.points,
+            status: x.shared ? 'מקום משותף' : STATUS_LABEL[x.status], points: isClosed(e) ? x.points : 'טרם הסתיים',
           };
           all.addRow(row);
           perDisc.get(e.discipline)!.addRow(row);
-          if (e.scored && x.place !== null && x.place <= 3) pod.addRow(row);
+          if (e.scored && isClosed(e) && !x.unresolvedTie && x.place !== null && x.place <= 3) pod.addRow(row);
         }
       }
       const log = sheet('יומן', [

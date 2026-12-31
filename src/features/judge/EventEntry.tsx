@@ -1,13 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { categoryLabel, eventTitle, TRACK_STATIONS, isFieldWithAttempts, isRelay, shotWeightKg, STATIONS, usesMinutes } from '../../data/disciplines';
 import { entryLabel, formatResult, STATUS_LABEL } from '../../domain/format';
 import { deriveFieldResult, rankEvent, type RankedRow } from '../../domain/rank';
-import { planFinalEntries, selectQualifiers } from '../../domain/qualify';
+import { planFinalEntries, selectQualifiers, type Qualifier } from '../../domain/qualify';
 import { matchBib, normalizeBib, type RosterIndex } from '../../domain/roster';
 import { otherSportsOverLimit, type SportsByBib } from '../../domain/sports';
 import { blockingProblems, eventWarnings, missingResults } from '../../domain/validate';
 import type { Attempt, CompEvent, Competition, Entry, EntryStatus, School } from '../../domain/types';
-import { applyFinalPlan, deleteEntry, newId, setEventStatus, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
+import { applyFinalPlan, deleteEntry, newId, reopenEvent, rowOwner, setEventStatus, submitEvent, writeEntry, writeTiebreak, type Actor, type EntryPatch } from '../../firebase/db';
 import { Chip, ErrorBox, Medal, StatusChip, WarnBox } from '../../components/ui';
 import { AddByBib } from './AddByBib';
 import { useCleared } from './cleared';
@@ -36,13 +36,23 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
   const [drafts, setDrafts] = useState<string[]>([]);
   const [localOrder] = useState(() => new Map<string, number>());
   // rows already written from this screen: a late save must not re-create them with empty defaults
-  const [created] = useState(() => new Set<string>());
+  const [created] = useState(() => new Map<string, string>());
+  // numbers changed here a moment ago, until the write is settled: the next save may come before the screen knows
+  const [renumbered] = useState(() => new Map<string, { from: string; to: string }>());
+  const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const latest = useRef(event);
+  latest.current = event;
+  // a stored row is not a draft any more: deleted later, it must not come back as an empty one
+  useEffect(() => setDrafts((d) => (d.some((id) => event.entries[id]) ? d.filter((id) => !event.entries[id]) : d)), [event.entries]);
   const [showTiebreak, setShowTiebreak] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const relay = isRelay(event);
   const locked = event.status === 'locked';
-  const canEdit = isAdmin || !locked;
+  // a finished event changes only after someone opens it again on purpose; the rules refuse it too
+  const canEdit = isAdmin || (!locked && event.status !== 'submitted');
+  const [cutoffTie, setCutoffTie] = useState<{ tied: Qualifier[]; room: number; allFit: boolean; copyHeatTimes: boolean } | null>(null);
   const ranking = useMemo(() => rankEvent(event, comp.scoring), [event, comp.scoring]);
   /** The first tie that waits for a decision. */
   const tiedGroup = useMemo(() => {
@@ -79,18 +89,37 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [event.entries, drafts, localOrder, hidden.join()]);
 
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setError(/permission|insufficient/i.test(String(e)) ? 'הפעולה לא התקבלה. ייתכן שהמקצה הסתיים או ננעל בינתיים, או שהקוד הוחלף.' : e instanceof Error ? e.message : String(e));
+  // a refused edit is listed in the red box above the page, with what was typed
+  const refused = (e: unknown) => { if (!/permission|insufficient/i.test(String(e))) fail(e); };
 
   const save = (entryId: string, patch: EntryPatch, resultChanged: boolean) => {
     const existing = event.entries[entryId];
     const isNew = !existing && !created.has(entryId);
-    if (isNew) created.add(entryId);
+    const moved = renumbered.get(entryId);
+    const who = !existing ? created.get(entryId) : moved?.from === rowOwner(existing) ? moved.to : rowOwner(existing);
+    const next = rowOwner({ ...existing, ...patch });
+    if (existing && next !== who) renumbered.set(entryId, { from: rowOwner(existing), to: next });
     let full: EntryPatch = patch;
     if (isNew) full = { name: '', schoolId: '', result: null, status: 'ok', ...patch };
+    if (!existing) created.set(entryId, rowOwner(patch) || who || '');
     // a refused automatic "open" (someone already submitted) is harmless: the result is a separate write
     if (event.status === 'scheduled') setEventStatus(comp.id, event.id, 'open', actor).catch(() => {});
     const label = `${relay ? (schoolName.get(full.schoolId ?? existing?.schoolId ?? '') ?? 'נבחרת') : entryLabel({ name: full.name ?? existing?.name ?? '', bib: full.bib ?? existing?.bib })} – ${eventTitle(event)}`;
-    writeEntry(comp.id, event.id, entryId, full, actor, { before: existing ?? null, isNew, label, clearTiebreak: resultChanged && !!existing?.tiebreak }).catch(fail);
+    const settled = () => { if (renumbered.get(entryId)?.to === next) renumbered.delete(entryId); };
+    writeEntry(comp.id, event.id, entryId, full, actor, { before: existing ?? null, who, isNew, label, clearTiebreak: !!existing?.tiebreak && (resultChanged || next !== who) }).then(settled, (e) => { settled(); refused(e); });
+  };
+
+  /** One online step at a time. */
+  const step = (run: () => Promise<void>) => {
+    setError(null);
+    setBusy(true);
+    const timer = window.setTimeout(() => setSlow(true), 12_000);
+    run().catch(fail).finally(() => {
+      window.clearTimeout(timer);
+      setSlow(false);
+      setBusy(false);
+    });
   };
 
   const addRow = () => {
@@ -116,23 +145,28 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
       ? `\n\n⚠️ לבדוק לפני סיום:\n${warnings.slice(0, 5).map((w) => `• ${w.entryId && event.entries[w.entryId] ? `${entryLabel(event.entries[w.entryId])}: ` : ''}${w.message}`).join('\n')}${warnings.length > 5 ? `\n…ועוד ${warnings.length - 5}` : ''}`
       : '';
     if (window.confirm(`לסיים את המקצה?\n${n} מתחרים עם תוצאה.\n\n${podium}${warn}`)) {
-      setEventStatus(comp.id, event.id, 'submitted', actor).catch(fail);
+      step(() => submitEvent(comp.id, event, actor));
     }
   };
+
+  const reopen = () => step(() => reopenEvent(comp.id, event.id, actor));
 
   const heatsOfCategory = event.round === 'heats' ? allEvents.filter((e) => e.qualifiesTo === event.qualifiesTo) : [];
   const finalEvent = event.qualifiesTo ? allEvents.find((e) => e.id === event.qualifiesTo) : undefined;
 
   const heatsDone = heatsOfCategory.every((e) => e.status === 'submitted' || e.status === 'locked');
 
-  const generateFinal = (copyHeatTimes: boolean) => {
+  const generateFinal = (copyHeatTimes: boolean, advancing?: Qualifier[]) => {
     if (!finalEvent) return;
     if (finalEvent.status === 'locked') return setError('הגמר נעול');
-    const { qualifiers, tieAtCutoff } = selectQualifiers(heatsOfCategory, comp.run60Qualifiers);
+    if (finalEvent.status === 'submitted' && !isAdmin) return setError('הגמר כבר הסתיים. כדי לעדכן את הרשימה, פתחו אותו מחדש במסך של הגמר.');
+    const all = selectQualifiers(heatsOfCategory, comp.run60Qualifiers);
+    if (all.tieAtCutoff && !advancing) return setCutoffTie({ tied: all.tied, room: all.room, allFit: all.qualifiers.length <= 8, copyHeatTimes });
+    const qualifiers = advancing ? all.qualifiers.filter((q) => !all.tied.includes(q) || advancing.some((a) => a.sourceEntryId === q.sourceEntryId)) : all.qualifiers;
     if (!qualifiers.length) return setError('אין זמנים במוקדמות');
     const plan = planFinalEntries(finalEvent, qualifiers, copyHeatTimes);
+    if (plan.lost.length) return setError(`בגמר כבר רשומה תוצאה או סטטוס ל-${plan.lost.map(entryLabel).join(', ')}, שלפי המוקדמות לא עולה. הרשימה לא שונתה. אם הגמר באמת צריך להשתנות, מחקו את השורה במסך של הגמר ונסו שוב.`);
     let msg = `${qualifiers.length} עולים לגמר:\n` + qualifiers.map((q, i) => `${i + 1}. ${entryLabel(q.entry)} (${schoolName.get(q.entry.schoolId) ?? '?'}) ${formatResult('time', q.time)}`).join('\n');
-    if (tieAtCutoff) msg += `\n\n⚠️ שוויון על המקום האחרון – כולם עלו. אפשר להסיר ידנית בגמר.`;
     // ranking by heat times closes the final at once, so it has to pass the same checks as "finish"
     const ranked = { ...finalEvent, entries: { ...Object.fromEntries(Object.entries(finalEvent.entries).filter(([id]) => !plan.remove.includes(id))), ...plan.set } };
     const open = copyHeatTimes ? [...(rankEvent(ranked, comp.scoring).blockingTie ? ['יש שוויון שצריך להכריע'] : []), ...blockingProblems(ranked, schoolName), ...missingResults(ranked, schoolName)] : [];
@@ -140,7 +174,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
     if (plan.hasExistingResults && !copyHeatTimes) msg += `\n\n⚠️ בגמר כבר יש תוצאות. תוצאות של מי שעדיין עולה יישמרו.`;
     if (!window.confirm(msg)) return;
     if (plan.hasExistingResults && !window.confirm('אישור שני: לעדכן את רשימת הגמר?')) return;
-    applyFinalPlan(comp.id, finalEvent.id, plan, actor, { copyTimes: copyHeatTimes, submit: copyHeatTimes && !open.length }).catch(fail);
+    step(() => applyFinalPlan(comp.id, finalEvent, heatsOfCategory, plan, actor, { copyTimes: copyHeatTimes, submit: copyHeatTimes && !open.length }));
   };
 
   const isTrack = TRACK_STATIONS.includes(event.station);
@@ -169,6 +203,23 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
         </ErrorBox>
       )}
       {locked && !isAdmin && <WarnBox>המקצה נעול. לתיקון יש לפנות למנהל.</WarnBox>}
+      {event.status === 'submitted' && !isAdmin && (
+        <div className="my-3 flex flex-wrap items-center gap-2 rounded-lg border-2 border-green-600 bg-green-50 p-3">
+          <span className="min-w-40 flex-1"><b>המקצה הסתיים.</b> כדי לתקן, פותחים אותו מחדש, ובסוף לוחצים שוב "סיים מקצה".</span>
+          <button className="btn-secondary" disabled={busy} onClick={reopen}>פתח מחדש להזנה</button>
+        </div>
+      )}
+      {cutoffTie && (
+        <CutoffDialog
+          {...cutoffTie}
+          schoolName={schoolName}
+          onClose={() => setCutoffTie(null)}
+          onChoose={(chosen) => {
+            setCutoffTie(null);
+            generateFinal(cutoffTie.copyHeatTimes, chosen);
+          }}
+        />
+      )}
 
       <LivePodium rows={ranking.rows.filter((r) => !hidden.includes(r.entryId))} measure={event.measure} schoolName={schoolName} relay={relay} />
 
@@ -192,7 +243,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
           schoolName={schoolName}
           onClose={() => setShowTiebreak(false)}
           onSave={(order) => {
-            writeTiebreak(comp.id, event.id, order.map((id) => ({ id, before: event.entries[id] })), actor).catch(fail);
+            step(() => writeTiebreak(comp.id, event, order, actor));
             setShowTiebreak(false);
           }}
         />
@@ -234,7 +285,12 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
             const id = newId();
             localOrder.set(id, Date.now());
             save(id, row, false);
-            return () => deleteEntry(comp.id, event.id, id, { result: null, status: 'ok', ...row }, actor).catch(fail);
+            return () => {
+              const now = latest.current.entries[id];
+              if (!now) return;
+              if (now.result !== null || now.status !== 'ok' || now.hj || now.tries) return setError(`ל-${entryLabel(now)} כבר נרשם משהו. כדי למחוק: "פרטים" בשורה שלו, ואז 🗑.`);
+              deleteEntry(comp.id, event.id, id, now, actor).catch(refused);
+            };
           }}
         />
       )}
@@ -271,7 +327,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
             onDelete={() => {
               const e = event.entries[id];
               if (!e) return setDrafts((d) => d.filter((x) => x !== id));
-              if (window.confirm(`למחוק את ${relay ? (schoolName.get(e.schoolId) ?? 'השורה') : entryLabel(e)}?`)) deleteEntry(comp.id, event.id, id, e, actor).catch(fail);
+              if (window.confirm(`למחוק את ${relay ? (schoolName.get(e.schoolId) ?? 'השורה') : entryLabel(e)}?`)) deleteEntry(comp.id, event.id, id, e, actor).catch(refused);
             }}
           />
           </div>
@@ -293,23 +349,24 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
       )}
       {missing.length > 0 && canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
         <p className="mt-4 font-semibold text-slate-700">
-          ⏳ {missing[0]}{' '}
+          {missing.map((m) => <span key={m} className="block">⏳ {m}</span>)}
           {hiddenMissing > 0 && <button type="button" className="min-h-11 text-brand underline" onClick={() => show([event.id])}>הצג את מי שלא מופיע בעמוד</button>}
         </p>
       )}
       <div className="mt-6 flex flex-wrap gap-2">
         {canEdit && event.status !== 'submitted' && event.status !== 'locked' && (
-          <button className="btn-primary flex-1" disabled={ranking.blockingTie || blocking.length > 0 || Object.keys(event.entries).length === 0} onClick={finish}>
-            ✔ סיים מקצה
+          <button className="btn-primary flex-1" disabled={busy || ranking.blockingTie || blocking.length > 0 || Object.keys(event.entries).length === 0} onClick={finish}>
+            {slow ? 'הקליטה חלשה, עוד מנסים…' : busy ? 'רגע…' : '✔ סיים מקצה'}
           </button>
         )}
-        {event.status === 'submitted' && canEdit && (
-          <button className="btn-ghost" onClick={() => setEventStatus(comp.id, event.id, 'open', actor, true).catch(fail)}>
+        {event.status === 'submitted' && isAdmin && (
+          <button className="btn-ghost" disabled={busy} onClick={reopen}>
             פתח מחדש להזנה
           </button>
         )}
         {isAdmin && event.status !== 'locked' && (
           <button className="btn-secondary" disabled={ranking.blockingTie || blocking.length > 0} onClick={() => {
+            if (!Object.keys(event.entries).length && !window.confirm('אין אף רשום במקצה. לנעול אותו כמקצה שלא התקיים?')) return;
             const open = warnings.filter((w) => w.entryId);
             if (open.length && !window.confirm(`יש ${open.length} הערות על הרשומים במקצה הזה:\n${open.slice(0, 5).map((w) => `• ${entryLabel(event.entries[w.entryId!])}: ${w.message}`).join('\n')}\n\nלנעול בכל זאת?`)) return;
             setEventStatus(comp.id, event.id, 'locked', actor).catch(fail);
@@ -324,7 +381,7 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
         )}
       </div>
 
-      {event.round === 'heats' && finalEvent && (isAdmin || !locked) && (
+      {event.round === 'heats' && finalEvent && (
         <div className="card mt-6 space-y-2">
           <h3 className="text-lg font-bold">עלייה לגמר ({eventTitle(finalEvent)})</h3>
           <p className="text-slate-700">
@@ -332,11 +389,11 @@ export function EventEntry({ comp, event, allEvents, schools, roster, usage, act
           </p>
           {!heatsDone && <p className="font-semibold text-amber-800">קודם צריך לסיים את מקצה המוקדמות ("סיים מקצה").</p>}
           <div className="flex flex-wrap gap-2">
-            <button className="btn-primary" disabled={!heatsDone} onClick={() => generateFinal(false)}>
+            <button className="btn-primary" disabled={busy || !heatsDone} onClick={() => generateFinal(false)}>
               צור רשימת גמר
             </button>
             {isAdmin && (
-              <button className="btn-ghost" disabled={!heatsDone} onClick={() => generateFinal(true)}>
+              <button className="btn-ghost" disabled={busy || !heatsDone} onClick={() => generateFinal(true)}>
                 הגמר לא נערך – דרג לפי מוקדמות
               </button>
             )}
@@ -428,7 +485,7 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
   // rows prepared by HQ (or already filled) show one summary line; details open on demand
   const complete = !!entry && !!school && (relay || !!e.bib);
   const [editing, setEditing] = useState(!complete);
-  const compact = complete && !editing && !disabled;
+  const compact = complete && (!editing || disabled);
   const hit = e.bib ? roster.get(e.bib) : undefined;
   // the name is the roster's: nothing to type, unless the judge says it is another child
   const listed = !!hit && !e.review && hit.athlete.name === e.name && hit.schoolId === e.schoolId;
@@ -473,9 +530,9 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
               {showHeatLane && (e.heat || (showLane && e.lane)) && <span>{!relay && ' · '}{showLane && e.lane ? <b className="text-slate-900">מסלול {e.lane}</b> : `מקצה ${e.heat}`}</span>}
             </div>
           </div>
-          <button type="button" className="btn-ghost min-h-10 px-3 text-base" onClick={() => setEditing(true)}>
+          {!disabled && <button type="button" className="btn-ghost min-h-10 px-3 text-base" onClick={() => setEditing(true)}>
             ✎ פרטים
-          </button>
+          </button>}
         </div>
       ) : (
       <>
@@ -563,9 +620,10 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
       {highJump && (entry ? <HighJumpMarks entry={e} bar={bar} onSave={(patch) => onSave(patch, true)} /> : <div className="text-sm text-slate-500">מלאו מספר חזה כדי לסמן קפיצות</div>)}
       {relay && <RelayRunners entry={e} roster={roster} schools={schools} onSave={(patch) => onSave(patch, false)} />}
 
+      {/* keyed by the child: a time typed for one must not be saved for another when HQ changes the number */}
       <div className="flex flex-wrap items-end gap-3">
         {!highJump && (
-          <div className="min-w-40 flex-1">
+          <div key={rowOwner(entry)} className="min-w-40 flex-1">
             {isFieldWithAttempts(event) ? (
               <AttemptsField attempts={e.attempts ?? []} count={event.attemptsCount ?? 2} onCommit={setAttempts} />
             ) : usesMinutes(event) ? (
@@ -590,7 +648,7 @@ function EntryRow({ id, event, entry, ranked, schools, roster, isAdmin, disabled
 
       {(isFieldWithAttempts(event) || highJump) && ranked?.result != null && (
         <div className="text-slate-700">
-          תוצאה: <b dir="ltr">{formatResult(event.measure, ranked.result)}</b>
+          תוצאה: <b>{formatResult(event.measure, ranked.result)}</b>
         </div>
       )}
       {ranked?.status === 'NM' && e.status === 'ok' && <div className="text-amber-800">ללא תוצאה (כל הניסיונות נכשלו)</div>}
@@ -615,9 +673,7 @@ function TiebreakDialog({ group, schoolName, onSave, onClose }: {
     setOrder(n);
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-modal>
-      <div className="w-full max-w-lg rounded-t-2xl bg-white p-4 sm:rounded-2xl">
-        <h3 className="mb-2 text-xl font-bold">הכרעת שוויון – מקום {firstPlace}</h3>
+    <Dialog title={`הכרעת שוויון – מקום ${firstPlace}`} onClose={onClose}>
         <p className="mb-3 text-slate-700">סדר מהראשון לאחרון לפי החלטת השופט:</p>
         <ol className="space-y-2">
           {order.map((id, i) => {
@@ -646,8 +702,53 @@ function TiebreakDialog({ group, schoolName, onSave, onClose }: {
             ביטול
           </button>
         </div>
+    </Dialog>
+  );
+}
+
+/** Equal times on the last qualifying place: the judge says who runs the final. */
+function CutoffDialog({ tied, room, allFit, schoolName, onChoose, onClose }: {
+  tied: Qualifier[]; room: number; /** 8 lanes */ allFit: boolean; schoolName: Map<string, string>; onChoose: (chosen: Qualifier[]) => void; onClose: () => void;
+}) {
+  const [picked, setPicked] = useState<string[]>([]);
+  // room for one: choosing another child replaces the choice
+  const toggle = (id: string) => setPicked((p) => (room === 1 ? [id] : p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  return (
+    <Dialog title="שוויון על העלייה לגמר" onClose={onClose}>
+      <p className="mb-3 text-slate-700">ל-{tied.length} רצים אותו זמן ({formatResult('time', tied[0].time)}), ויש מקום ל-{room}. סמנו מי עולה.</p>
+      <ul className="space-y-2">
+        {tied.map((q) => (
+          <li key={q.sourceEntryId}>
+            <label className="flex min-h-12 items-center gap-3 rounded-lg border-2 border-slate-300 px-3 py-2">
+              <input type={room === 1 ? 'radio' : 'checkbox'} name="advance" className="h-6 w-6" checked={picked.includes(q.sourceEntryId)} onChange={() => toggle(q.sourceEntryId)} />
+              <span className="flex-1"><b>{entryLabel(q.entry)}</b><span className="block text-slate-600">{schoolName.get(q.entry.schoolId) ?? '?'}{q.entry.heat && `, מקצה ${q.entry.heat}`}{q.entry.lane && `, מסלול ${q.entry.lane}`}</span></span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button className="btn-primary flex-1" disabled={picked.length !== room} onClick={() => onChoose(tied.filter((q) => picked.includes(q.sourceEntryId)))}>
+          {room === 1 ? 'אישור העלייה' : `העלה ${room} מסומנים`}
+        </button>
+        {allFit && <button className="btn-ghost underline" onClick={() => onChoose(tied)}>כולם עולים</button>}
+        <button className="btn-ghost" onClick={onClose}>ביטול</button>
       </div>
-    </div>
+    </Dialog>
+  );
+}
+
+/** Native modal: keeps the focus inside, closes with Escape, and scrolls when the list is long. */
+function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} className="mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 backdrop:bg-black/40 sm:mb-auto sm:rounded-2xl">
+      <h3 className="mb-2 text-xl font-bold">{title}</h3>
+      {children}
+    </dialog>
   );
 }
 

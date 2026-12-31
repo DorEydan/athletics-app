@@ -24,11 +24,12 @@ export interface EventRanking {
 }
 
 /** Best numeric attempt, and whether all planned attempts are fouls. */
-export function deriveFieldResult(attempts: Attempt[] | undefined, attemptsCount = 2): { result: number | null; allFouls: boolean } {
+export function deriveFieldResult(attempts: Attempt[] | undefined, attemptsCount = Math.max(2, attempts?.length ?? 0)): { result: number | null; allFouls: boolean } {
   if (!attempts || attempts.length === 0) return { result: null, allFouls: false };
-  const nums = attempts.filter((a): a is number => typeof a === 'number');
-  const result = nums.length ? Math.max(...nums) : null;
+  // an attempt beyond the number HQ set does not count
   const taken = attempts.slice(0, attemptsCount);
+  const nums = taken.filter((a): a is number => typeof a === 'number');
+  const result = nums.length ? Math.max(...nums) : null;
   const allFouls = !nums.length && taken.length >= attemptsCount && taken.every((a) => a === 'X');
   return { result, allFouls };
 }

@@ -301,15 +301,25 @@ export async function backupCompetition(compId: string) {
 export async function restoreCompetition(json: Record<string, unknown>, asNewId: boolean): Promise<string> {
   const db = getDb();
   if (json.version !== 1 || !json.competition) throw new Error('קובץ גיבוי לא תקין');
+  if (typeof json.compId !== 'string' || !json.compId || json.compId.includes('/')) throw new Error('קובץ גיבוי לא תקין');
   const compId = asNewId ? `${json.compId}-r${newId(4)}` : (json.compId as string);
-  const writes: [DocumentReference, unknown][] = [[doc(db, paths.comp(compId)), revive(json.competition)]];
+  const comp = revive(json.competition) as Record<string, unknown>;
+  // the same name twice in the list would make it easy to delete the wrong one
+  if (asNewId) comp.name = `${String(comp.name ?? '').replace(/ \(שוחזר.*\)$/, '')} (שוחזר ${new Date().toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })})`;
+  // the log goes last: whatever happens to it, the results are back
+  const writes: [DocumentReference, unknown][] = [];
   for (const sub of ['events', 'schools', 'roster', 'audit']) {
-    for (const d of ((json[sub] as { id: string; data: unknown }[]) ?? []).filter((x) => x.id !== USAGE_ID)) writes.push([doc(db, `${paths.comp(compId)}/${sub}/${d.id}`), revive(d.data)]);
+    // listed only once its data is there
+    if (sub === 'audit') writes.push([doc(db, paths.comp(compId)), comp]);
+    for (const d of ((json[sub] as { id: string; data: unknown }[]) ?? []).filter((x) => x.id !== USAGE_ID)) writes.push([doc(db, `${paths.comp(compId)}/${sub}/${d.id}`), sub === 'audit' ? { ...(revive(d.data) as object), restored: true } : revive(d.data)]);
   }
-  for (let i = 0; i < writes.length; i += 400) {
-    const b = writeBatch(db);
-    writes.slice(i, i + 400).forEach(([r, d]) => b.set(r, d as Record<string, unknown>));
-    await b.commit();
+  const dataCount = writes.findIndex(([r]) => r.path === paths.comp(compId)) + 1;
+  for (const part of [writes.slice(0, dataCount), writes.slice(dataCount)]) {
+    for (let i = 0; i < part.length; i += 400) {
+      const b = writeBatch(db);
+      part.slice(i, i + 400).forEach(([r, d]) => b.set(r, d as Record<string, unknown>));
+      await b.commit();
+    }
   }
   await logAdmin(compId, 'restore');
   return compId;

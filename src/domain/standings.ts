@@ -15,8 +15,11 @@ export interface SchoolStanding {
   rank: number;
 }
 
+/** Finished by the judge. Before that nothing is a result yet. */
+export const isClosed = (ev: Pick<CompEvent, 'status'>) => ev.status === 'submitted' || ev.status === 'locked';
+
 export function isCounted(ev: Pick<CompEvent, 'scored' | 'status'>): boolean {
-  return ev.scored && (ev.status === 'submitted' || ev.status === 'locked');
+  return ev.scored && isClosed(ev);
 }
 
 export function computeStandings(events: CompEvent[], schools: School[], scoring: Scoring): { standings: SchoolStanding[]; warnings: string[] } {
@@ -82,6 +85,10 @@ export interface PublicEvent {
   round: CompEvent['round'];
   scored: boolean;
   scheduledAt: string;
+  /** HQ checked and locked it. Missing in boards published before this field existed. */
+  official?: boolean;
+  /** When the judge finished it (ms), for "latest results". */
+  closedAt?: number;
   rows: PublicRow[];
 }
 
@@ -130,6 +137,8 @@ function publicEvent(ev: CompEvent, ranking: EventRanking, schoolName: Map<strin
     round: ev.round,
     scored: ev.scored,
     scheduledAt: ev.scheduledAt,
+    official: ev.status === 'locked',
+    ...(ev.submittedAt?.toMillis ? { closedAt: ev.submittedAt.toMillis() } : {}),
     rows: ranking.rows.map((r) => {
       const school = schoolName.get(r.entry.schoolId) ?? 'בית ספר לא ידוע';
       return {
