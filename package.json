@@ -11,7 +11,7 @@
     "test:watch": "vitest tests/domain",
     "test:rules": "firebase emulators:exec --only firestore --project demo-athletics \"vitest run tests/rules\"",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-athletics",
-    "deploy": "node scripts/set-owners.mjs --check && npm run build && firebase deploy --only hosting,firestore:rules",
+    "deploy": "node scripts/set-owners.mjs --check && npm run build && firebase deploy --only hosting,firestore",
     "demo:build": "tsc -b && vite build --mode tunnel",
     "demo:serve": "vite preview --mode tunnel --host 127.0.0.1 --port 4173 --strictPort",
     "demo:emulators": "firebase emulators:start --only auth,firestore --project demo-athletics --import .demo-data --export-on-exit .demo-data"
