@@ -57,7 +57,7 @@ node --use-system-ca scripts/seed-practice.mjs
 
 שכחתם את הסיסמה: לשנות את `VITE_OWNER_LOGIN` ב-`.env.production` לשם חדש (למשל `owner3@athletics.local`), להריץ `node --use-system-ca scripts/owner-accounts.mjs`, ואז `npm run deploy`. הנתונים לא נפגעים.
 
-- `.env.production`: הגדרות האתר האמיתי. הן ציבוריות, וההגנה היא ב-`firestore.rules`. `.env.local` נשאר לפיתוח מול ה-Emulator.
+- `.env.production` (לא ב-git): הגדרות האתר האמיתי, לפי `.env.example` עם `VITE_USE_EMULATORS=false`. במחשב חדש: `npx firebase apps:sdkconfig WEB` מציג את הערכים. ההגנה על הנתונים היא ב-`firestore.rules`. `.env.local` נשאר לפיתוח מול ה-Emulator.
 - שיטות הכניסה (אנונימית וסיסמה) מוגדרות ב-`firebase.json` ומופעלות עם `npx firebase deploy --only auth`.
 
 אין צורך בשרת אצלך ואין port forwarding: הכול רץ ב-Firebase (חינם, תוכנית Spark).
