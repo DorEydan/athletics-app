@@ -49,6 +49,12 @@ npm run deploy
 node --use-system-ca scripts/owner-accounts.mjs --change
 ```
 
+תחרות ניסיון עם נתונים בדויים (15 בתי ספר, 360 ילדים, תוצאות). מוחקים אותה אחר כך ב-`/admin/manage`:
+
+```powershell
+node --use-system-ca scripts/seed-practice.mjs
+```
+
 שכחתם את הסיסמה: לשנות את `VITE_OWNER_LOGIN` ב-`.env.production` לשם חדש (למשל `owner3@athletics.local`), להריץ `node --use-system-ca scripts/owner-accounts.mjs`, ואז `npm run deploy`. הנתונים לא נפגעים.
 
 - `.env.production`: הגדרות האתר האמיתי. הן ציבוריות, וההגנה היא ב-`firestore.rules`. `.env.local` נשאר לפיתוח מול ה-Emulator.
