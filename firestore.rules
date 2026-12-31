@@ -9,7 +9,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function OWNER_UIDS() { return ['owner-main', 'owner-backup']; }
+    function OWNER_UIDS() { return ['XSUcv7M25tgBAWiDC3lZIp1IbK03']; }
 
     function signedIn() { return request.auth != null; }
 

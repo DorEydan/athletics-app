@@ -13,13 +13,16 @@ const C = 'comp1';
 const CODE = 'ABCDEFGHJK';
 const PW = { firebase: { sign_in_provider: 'password' as const } };
 const OWNER = 'owner-main';
+// the deployed file pins the real owner; the tests use their own uids
+const RULES = readFileSync('firestore.rules', 'utf8')
+  .replace(/(function OWNER_UIDS\(\) \{ return )\[.*?\]/, "$1['owner-main', 'owner-backup']");
 
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':');
   env = await initializeTestEnvironment({
     // own project: clearFirestore() must never wipe the demo data in 'demo-athletics'
     projectId: 'demo-athletics-rules-test',
-    firestore: { rules: readFileSync('firestore.rules', 'utf8'), host, port: Number(port) },
+    firestore: { rules: RULES, host, port: Number(port) },
   });
 });
 afterAll(async () => env?.cleanup());

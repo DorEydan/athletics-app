@@ -31,21 +31,28 @@ npm run test:rules       # חוקי האבטחה מול Emulator
 npm run build            # בדיקת טיפוסים + בנייה
 ```
 
-## העלאה לאוויר (פעם אחת)
+## האתר באוויר
 
-1. ב-[Firebase Console](https://console.firebase.google.com): פרויקט חדש → Authentication: להפעיל **Anonymous** ו-**Email/Password** → Firestore: **Standard**, מיקום **me-west1 (Tel Aviv)** → Project settings → Add Web App, להעתיק את ה-config.
-2. Authentication → Users → **Add user** פעמיים: `owner@athletics.local` ו-`owner2@athletics.local` (רזרבי), עם סיסמה שרק אתם יודעים (לפחות 6 תווים). להעתיק את ה-**User UID** של כל אחד.
-3. למלא `.env.local`: `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_PROJECT_ID`, `VITE_FB_APP_ID`, ו-`VITE_USE_EMULATORS=false`.
-4. `.firebaserc`: להחליף את `demo-athletics` במזהה הפרויקט.
-5. להריץ (עם שני ה-UID מסעיף 2):
-   ```powershell
-   npx firebase login
-   node scripts/set-owners.mjs <UID> <UID-רזרבי>
-   npm run deploy
-   ```
-6. הכתובת: `https://<project-id>.web.app`. ב-`/admin` מקלידים את הסיסמה, יוצרים תחרות (הקוד לשטח נקבע ל-`eilat`), ומדפיסים QR מהמסך "שופטים".
+https://eilat-athletics.web.app (פרויקט Firebase: `eilat-athletics`, מסד נתונים `me-west1` תל אביב, תוכנית Spark). הועלה לראשונה ב-31.12.2026.
 
-החלפת סיסמת מנהל: Authentication → Users בקונסולה.
+העלאת גרסה חדשה:
+
+```powershell
+npm run deploy
+```
+
+אם מופיעה שגיאת התחברות: `npx firebase login`. האתר של Firebase (console) דורש אימות דו-שלבי בחשבון Google; הפקודות כאן עובדות בלעדיו.
+
+החלפת סיסמת מנהל (צריך את הסיסמה הנוכחית):
+
+```powershell
+node --use-system-ca scripts/owner-accounts.mjs --change
+```
+
+שכחתם את הסיסמה: לשנות את `VITE_OWNER_LOGIN` ב-`.env.production` לשם חדש (למשל `owner3@athletics.local`), להריץ `node --use-system-ca scripts/owner-accounts.mjs`, ואז `npm run deploy`. הנתונים לא נפגעים.
+
+- `.env.production`: הגדרות האתר האמיתי. הן ציבוריות, וההגנה היא ב-`firestore.rules`. `.env.local` נשאר לפיתוח מול ה-Emulator.
+- שיטות הכניסה (אנונימית וסיסמה) מוגדרות ב-`firebase.json` ומופעלות עם `npx firebase deploy --only auth`.
 
 אין צורך בשרת אצלך ואין port forwarding: הכול רץ ב-Firebase (חינם, תוכנית Spark).
 
