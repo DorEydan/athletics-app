@@ -33,8 +33,8 @@ export function newId(len = 12): string {
   return Array.from(arr, (n) => ID_CHARS[n % ID_CHARS.length]).join('');
 }
 
-/** The field code. The owner can change it; comparison ignores case. */
-export const DEFAULT_FIELD_CODE = 'eilat';
+/** A new random field code. The owner can change it; comparison ignores case. No fixed default: this code is public. */
+export const newFieldCode = () => newId(6);
 export const normalizeCode = (c: string) => c.trim().toLowerCase();
 
 export interface SnapState<T> {

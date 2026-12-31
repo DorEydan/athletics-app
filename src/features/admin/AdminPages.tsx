@@ -11,7 +11,7 @@ import { otherSportsOverLimit, sportsText } from '../../domain/sports';
 import { computeStandings } from '../../domain/standings';
 import { blockingProblems } from '../../domain/validate';
 import type { CompEvent, Discipline, PublicNames, School } from '../../domain/types';
-import { addEntries, DEFAULT_FIELD_CODE, type Actor } from '../../firebase/db';
+import { addEntries, newFieldCode, type Actor } from '../../firebase/db';
 import { AuditTable } from './LogPage';
 import { downloadBlob } from '../../components/excel';
 import { ErrorBox, Loading, Medal, Page, WarnBox } from '../../components/ui';
@@ -454,7 +454,7 @@ export function JudgesPage() {
       const s = await readSecrets();
       const current = s?.compId === compId ? s.judgeCode : null;
       setCode(current);
-      setDraft(current ?? DEFAULT_FIELD_CODE);
+      setDraft(current ?? newFieldCode());
       setJudges(await listJudges(compId));
     } catch (e) {
       setError(errText(e));

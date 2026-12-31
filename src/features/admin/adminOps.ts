@@ -8,7 +8,7 @@ import { DEFAULT_SCHOOLS } from '../../data/schools.seed';
 import type { Athlete, CompEvent, Competition, Discipline, Entry, School } from '../../domain/types';
 import { getDb } from '../../firebase/init';
 import { getFbAuth } from '../../firebase/auth';
-import { DEFAULT_FIELD_CODE, newId, normalizeCode, paths, USAGE_ID } from '../../firebase/db';
+import { newFieldCode, newId, normalizeCode, paths, USAGE_ID } from '../../firebase/db';
 import type { AuditRecord } from '../../domain/auditLog';
 import { sameRow } from '../../domain/review';
 import { normalizeBib } from '../../domain/roster';
@@ -23,7 +23,7 @@ function logAdmin(compId: string, action: string, after: Record<string, unknown>
 
 /** The code currently in use (kept when switching competitions). */
 async function currentCode(): Promise<string> {
-  return (await readSecrets())?.judgeCode || DEFAULT_FIELD_CODE;
+  return (await readSecrets())?.judgeCode || newFieldCode();
 }
 
 export const DEFAULT_COMP: Omit<Competition, 'id' | 'name' | 'date'> = {
